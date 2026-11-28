@@ -28,7 +28,7 @@ impl<I: IconProvider> AppController<I> {
         let tab_idx = match &tab {
             BrowserTab::Diagnostics => 4,
             BrowserTab::VersionHistory => 5,
-            BrowserTab::WebDavBrowser { .. } => 0,
+            BrowserTab::Main | BrowserTab::WebDavBrowser { .. } => 0,
         };
         self.settings_ui.open_browser_tab(tab);
         self.open_slint_settings_raw(host, tab_idx, 0);
