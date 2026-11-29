@@ -2,12 +2,13 @@ use std::ffi::OsString;
 use std::mem;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
@@ -200,16 +201,23 @@ pub(crate) fn open_item_location(path: &Path) -> Result<(), String> {
 
 fn shell_exec(verb: &[u16], file: &[u16], params: Option<&[u16]>) -> Result<(), String> {
     let param_ptr = params.map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr()));
-    // SAFETY: All UTF-16 slices are NUL-terminated and live across ShellExecuteW.
+    // SAFETY: Initialize STA COM (required by ShellExecuteW on worker threads);
+    // all UTF-16 slices are NUL-terminated and live across the call.
     let res = unsafe {
-        ShellExecuteW(
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let need_uninit = hr.is_ok();
+        let r = ShellExecuteW(
             None,
             PCWSTR(verb.as_ptr()),
             PCWSTR(file.as_ptr()),
             param_ptr,
             PCWSTR::null(),
             SW_SHOWNORMAL,
-        )
+        );
+        if need_uninit {
+            CoUninitialize();
+        }
+        r
     };
     if (res.0 as usize) <= 32 {
         return Err(format!("ShellExecuteW failed with code {}", res.0 as usize));
@@ -260,13 +268,20 @@ pub(crate) fn copy_text_to_clipboard(owner: HWND, text: &str) -> Result<(), Stri
 pub(crate) fn launch_system_tool(cmd: &str, args: &str) -> Result<(), String> {
     let verb = encode_wide_str("open");
     if cmd.eq_ignore_ascii_case("ncpa.cpl") {
-        let ctl = encode_wide_str("control.exe");
-        let cpl = encode_wide_str("ncpa.cpl");
-        if shell_exec(&verb, &ctl, Some(&cpl)).is_ok() {
+        if Command::new("control.exe").arg("ncpa.cpl").spawn().is_ok() {
             return Ok(());
         }
         let fallback = encode_wide_str("ms-settings:network");
         return shell_exec(&verb, &fallback, None);
+    }
+    if !cmd.contains(':') {
+        let mut proc_cmd = Command::new(cmd);
+        if !args.is_empty() {
+            proc_cmd.args(args.split_whitespace());
+        }
+        if proc_cmd.spawn().is_ok() {
+            return Ok(());
+        }
     }
     let target = encode_wide_str(cmd);
     let params = (!args.is_empty()).then(|| encode_wide_str(args));

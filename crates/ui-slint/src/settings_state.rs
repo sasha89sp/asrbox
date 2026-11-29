@@ -4,7 +4,7 @@ use std::rc::Rc;
 use asrbox_core::{load_modules_config, IsolationMode, ModuleId};
 use asrbox_mod_about::{changelog_text, AppPaths};
 use asrbox_mod_backup::{load_backup_config, load_github_config};
-use asrbox_mod_webdav::{load_sync_config, load_webdav_store};
+use asrbox_mod_webdav::{load_sync_config, load_webdav_store, SyncConfig};
 use asrbox_platform_api::{load_appearance_config, AppLanguage, AppearanceConfig, FontRenderer};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -16,6 +16,7 @@ use crate::settings_state_tabs::{apply_dock_state, apply_overlay_state, apply_wi
 
 pub struct SettingsViewContext<'a> {
     pub paths: &'a AppPaths,
+    pub active_tab: i32,
     pub selected_dock: usize,
     pub selected_dock_item: Option<u64>,
     pub expanded: &'a HashSet<String>,
@@ -37,6 +38,11 @@ where
     dark
 }
 
+pub fn load_changelog_into_ui(ui: &SettingsWindow) {
+    let ch: Vec<SharedString> = changelog_text().lines().map(Into::into).collect();
+    ui.set_changelog_lines(ModelRc::from(Rc::new(VecModel::from(ch))));
+}
+
 pub fn apply_settings_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>) -> (bool, usize) {
     let app = load_appearance_config(&ctx.paths.appearance_cfg);
     let dark = apply_theme_to_window(ui, app);
@@ -49,10 +55,21 @@ pub fn apply_settings_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>) 
     ui.set_status_banner(SharedString::from(ctx.runtime.status_banner.as_str()));
 
     apply_search_and_accordions(ui, ctx.expanded, ctx.search);
-    apply_general_state(ui, ctx, app.language);
-    let dock_count = apply_dock_state(ui, ctx, app.language);
-    apply_widgets_state(ui, ctx);
-    apply_overlay_state(ui, ctx);
+    let dock_count = match ctx.active_tab {
+        1 => apply_dock_state(ui, ctx, app.language),
+        2 => {
+            apply_widgets_state(ui, ctx);
+            0
+        }
+        3 => {
+            apply_overlay_state(ui, ctx);
+            0
+        }
+        _ => {
+            apply_general_state(ui, ctx, app.language);
+            0
+        }
+    };
     (dark, dock_count)
 }
 
@@ -66,7 +83,7 @@ fn apply_search_and_accordions(ui: &SettingsWindow, exp: &HashSet<String>, searc
     let h_sys = hit("система автозагрузка изоляция процессы модули сброс autostart isolation");
     let h_bkp = hit("бэкап шифрование aes zip пароль webdav облако github исходный код backup");
     let h_syn = hit("синхронизация файлы папки интервал sync folder webdav");
-    let h_tls = hit("диагностика логи отчёт версия о программе data путь debug logs about");
+    let h_tls = hit("диагностика логи версия о программе история версий changelog debug about");
     let h_da = hit("док край слой иконки прозрачность отступ скругление размытие dock blur");
     let h_db = hit("поведение закрепить значки индикатор анимация lock items running");
     let h_di = hit("ярлыки папки разделитель переименовать shortcuts items separator");
@@ -141,8 +158,9 @@ fn apply_general_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>, lang:
         })
         .collect();
     ui.set_modules(ModelRc::from(Rc::new(VecModel::from(mod_rows))));
-    apply_backup_state(ui, ctx, lang);
-    apply_sync_state(ui, ctx, lang);
+    let sync = load_sync_config(&ctx.paths.sync_cfg);
+    apply_backup_state(ui, ctx, lang, &sync);
+    apply_sync_state(ui, &sync, lang);
     ui.set_diag_summary(SharedString::from(ctx.runtime.diag_summary.as_str()));
     ui.set_diag_monitor_enabled(ctx.runtime.diag_monitor_enabled);
     ui.set_diag_verbose(ctx.runtime.diag_verbose);
@@ -162,16 +180,16 @@ fn apply_general_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>, lang:
     ui.set_diag_logs(ModelRc::from(Rc::new(VecModel::from(log_rows))));
     ui.set_data_dir_text(SharedString::from(ctx.paths.data_dir.display().to_string()));
     ui.set_exe_path_text(SharedString::from(ctx.paths.exe_path.display().to_string()));
-    if ctx.refresh_inputs {
-        let ch: Vec<SharedString> = changelog_text().lines().map(Into::into).collect();
-        ui.set_changelog_lines(ModelRc::from(Rc::new(VecModel::from(ch))));
-    }
 }
 
-fn apply_backup_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>, lang: AppLanguage) {
+fn apply_backup_state(
+    ui: &SettingsWindow,
+    ctx: &SettingsViewContext<'_>,
+    lang: AppLanguage,
+    sync: &SyncConfig,
+) {
     let bkp = load_backup_config(&ctx.paths.backup_cfg);
     let store = load_webdav_store(&ctx.paths.webdav_cfg);
-    let sync = load_sync_config(&ctx.paths.sync_cfg);
     let gh = load_github_config(&ctx.paths.github_backup_cfg);
 
     let bkp_summary = if bkp.last_backup_file.is_empty() {
@@ -221,8 +239,7 @@ fn apply_backup_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>, lang: 
     ui.set_gh_status(SharedString::from(gh.last_status.as_str()));
 }
 
-fn apply_sync_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>, lang: AppLanguage) {
-    let sync = load_sync_config(&ctx.paths.sync_cfg);
+fn apply_sync_state(ui: &SettingsWindow, sync: &SyncConfig, lang: AppLanguage) {
     ui.set_sync_interval_index(i32::from(sync.interval.index()));
     let sync_st = if sync.last_sync_status.is_empty() {
         sync.interval.label(lang).to_owned()

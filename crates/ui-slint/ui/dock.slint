@@ -62,7 +62,7 @@ component DockTile inherits Rectangle {
     in property <SlintDockIconRow> item;
     in property <length> icon-size: 44px;
     in property <length> icon-frame-px: 6px;
-    in property <int> label-mode: 0; // 0=IconsOnly, 1=Below, 2=Right, 3=Tooltip
+    in property <int> label-mode: 0; // 0=IconsOnly, 1=HoverTooltip, 2=IconAndLabel, 3=LabelsOnly
     in property <bool> hover-zoom: true;
     in property <bool> show-running-dot: true;
     in property <bool> launch-anim: true;
@@ -73,14 +73,15 @@ component DockTile inherits Rectangle {
 
     private property <bool> bouncing: false;
     private property <bool> show-frame: root.icon-frame-px > 0px;
+    private property <length> tile-span: root.icon-size + root.icon-frame-px * 2;
 
-    width: root.label-mode == 2
-        ? (root.icon-size + root.icon-frame-px * 2 + 88px)
-        : (root.icon-size + root.icon-frame-px * 2);
-    height: root.label-mode == 1
-        ? (root.icon-size + root.icon-frame-px * 2 + 18px)
-        : (root.icon-size + root.icon-frame-px * 2);
-    border-radius: Math.clamp(root.icon-size * 0.22, 8px, 14px);
+    width: root.label-mode == 3
+        ? 104px
+        : (root.label-mode == 2 ? Math.max(root.tile-span, 58px) : root.tile-span);
+    height: root.label-mode == 3
+        ? 30px
+        : (root.label-mode == 2 ? (root.tile-span + 18px) : root.tile-span);
+    border-radius: root.label-mode == 3 ? 8px : Math.clamp(root.icon-size * 0.22, 8px, 14px);
     background: ta.pressed
         ? Theme.press-bg
         : (ta.has-hover
@@ -121,37 +122,10 @@ component DockTile inherits Rectangle {
         }
     }
 
-    if (root.label-mode == 2) : HorizontalLayout {
-        padding-left: root.icon-frame-px;
-        padding-right: 8px;
-        spacing: 8px;
-        alignment: start;
-
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: root.icon-size;
-                height: root.icon-size;
-                background: transparent;
-
-                if (root.item.has-icon) : Image {
-                    width: (ta.has-hover && root.hover-zoom) ? root.icon-size * 1.06 : root.icon-size * 0.90;
-                    height: (ta.has-hover && root.hover-zoom) ? root.icon-size * 1.06 : root.icon-size * 0.90;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2 + (root.bouncing ? -3px : 0px);
-                    source: root.item.icon-img;
-                    image-fit: contain;
-                    animate width, height, y { duration: 120ms; easing: ease-out; }
-                }
-
-                if (!root.item.has-icon) : DockFallbackBadge {
-                    is-folder: root.item.is-folder;
-                    size: root.icon-size * 0.88;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2 + (root.bouncing ? -3px : 0px);
-                }
-            }
-        }
+    if (root.label-mode == 3) : HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
 
         Text {
             horizontal-stretch: 1;
@@ -160,12 +134,13 @@ component DockTile inherits Rectangle {
             color: Theme.text-primary;
             font-size: 11.5px;
             font-weight: 500;
+            horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
         }
     }
 
-    if (root.label-mode != 2) : VerticalLayout {
+    if (root.label-mode != 3) : VerticalLayout {
         padding: 0px;
         spacing: 2px;
         alignment: center;
@@ -198,7 +173,7 @@ component DockTile inherits Rectangle {
             }
         }
 
-        if (root.label-mode == 1) : Text {
+        if (root.label-mode == 2) : Text {
             width: Math.max(root.icon-size, parent.width - 4px);
             text: root.item.label;
             color: Theme.text-primary;
@@ -259,7 +234,14 @@ export component DockWindow inherits Window {
     private property <string> hover-tip: "";
     private property <bool> show-frame: root.icon-frame-px > 0px;
     private property <length> tile-span: root.icon-size + root.icon-frame-px * 2;
-    private property <length> tile-radius: Math.clamp(root.icon-size * 0.22, 8px, 14px);
+    private property <length> tile-w: root.label-mode == 3
+        ? 104px
+        : (root.label-mode == 2 ? Math.max(root.tile-span, 58px) : root.tile-span);
+    private property <length> tile-h: root.label-mode == 3
+        ? 30px
+        : (root.label-mode == 2 ? (root.tile-span + 18px) : root.tile-span);
+    private property <length> settings-span: root.label-mode == 3 ? 30px : root.tile-span;
+    private property <length> tile-radius: root.label-mode == 3 ? 8px : Math.clamp(root.icon-size * 0.22, 8px, 14px);
 
     Rectangle {
         width: 100%;
@@ -301,7 +283,7 @@ export component DockWindow inherits Window {
 
             if (!root.locked) : Rectangle {
                 width: 16px;
-                height: root.tile-span;
+                height: root.tile-h;
                 border-radius: 6px;
                 background: drag-ta.has-hover ? Theme.hover-bg : transparent;
 
@@ -325,16 +307,15 @@ export component DockWindow inherits Window {
             }
 
             for it in root.items : Rectangle {
-                width: it.is-separator ? 10px
-                    : (root.label-mode == 2 ? (root.tile-span + 88px) : root.tile-span);
-                height: root.label-mode == 1 ? (root.tile-span + 18px) : root.tile-span;
+                width: it.is-separator ? 10px : root.tile-w;
+                height: root.tile-h;
                 background: transparent;
 
                 if (it.is-separator) : Rectangle {
                     x: 4px;
-                    y: (parent.height - root.icon-size * 0.65) / 2;
+                    y: (parent.height - Math.min(root.icon-size * 0.65, root.tile-h - 8px)) / 2;
                     width: 2px;
-                    height: root.icon-size * 0.65;
+                    height: Math.min(root.icon-size * 0.65, root.tile-h - 8px);
                     border-radius: 1px;
                     background: Theme.border-strong;
 
@@ -363,8 +344,8 @@ export component DockWindow inherits Window {
             }
 
             if (root.show-settings-button) : Rectangle {
-                width: root.tile-span;
-                height: root.tile-span;
+                width: root.settings-span;
+                height: root.settings-span;
                 border-radius: root.tile-radius;
                 background: set-ta.has-hover
                     ? Theme.hover-bg
@@ -381,7 +362,7 @@ export component DockWindow inherits Window {
                 AsrGlassLogo {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: root.icon-size * 0.88;
+                    size: root.label-mode == 3 ? 20px : root.icon-size * 0.88;
                 }
 
                 set-ta := TouchArea {
@@ -407,7 +388,7 @@ export component DockWindow inherits Window {
             alignment: center;
 
             if (!root.locked) : Rectangle {
-                width: root.tile-span;
+                width: root.tile-w;
                 height: 16px;
                 border-radius: 6px;
                 background: vdrag-ta.has-hover ? Theme.hover-bg : transparent;
@@ -432,15 +413,14 @@ export component DockWindow inherits Window {
             }
 
             for it in root.items : Rectangle {
-                width: root.label-mode == 2 ? (root.tile-span + 88px) : root.tile-span;
-                height: it.is-separator ? 10px
-                    : (root.label-mode == 1 ? (root.tile-span + 18px) : root.tile-span);
+                width: root.tile-w;
+                height: it.is-separator ? 10px : root.tile-h;
                 background: transparent;
 
                 if (it.is-separator) : Rectangle {
-                    x: (parent.width - root.icon-size * 0.65) / 2;
+                    x: (parent.width - Math.min(root.icon-size * 0.65, root.tile-w - 12px)) / 2;
                     y: 4px;
-                    width: root.icon-size * 0.65;
+                    width: Math.min(root.icon-size * 0.65, root.tile-w - 12px);
                     height: 2px;
                     border-radius: 1px;
                     background: Theme.border-strong;
@@ -470,8 +450,8 @@ export component DockWindow inherits Window {
             }
 
             if (root.show-settings-button) : Rectangle {
-                width: root.tile-span;
-                height: root.tile-span;
+                width: root.settings-span;
+                height: root.settings-span;
                 border-radius: root.tile-radius;
                 background: vset-ta.has-hover
                     ? Theme.hover-bg
@@ -488,7 +468,7 @@ export component DockWindow inherits Window {
                 AsrGlassLogo {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
-                    size: root.icon-size * 0.88;
+                    size: root.label-mode == 3 ? 20px : root.icon-size * 0.88;
                 }
 
                 vset-ta := TouchArea {
@@ -503,8 +483,8 @@ export component DockWindow inherits Window {
             }
         }
 
-        // Glass Hover Tooltip overlay (active in IconsOnly=0 and Tooltip=3 modes)
-        if ((root.label-mode == 3 || root.label-mode == 0) && root.hover-tip != "") : Rectangle {
+        // Glass Hover Tooltip overlay (active ONLY in HoverTooltip=1 mode)
+        if (root.label-mode == 1 && root.hover-tip != "") : Rectangle {
             x: (parent.width - self.width) / 2;
             y: 3px;
             height: 19px;

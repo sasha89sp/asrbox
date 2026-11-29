@@ -14,6 +14,7 @@ import {
     ThemePreviewCard,
     AccentSwatch,
 } from "components/controls.slint";
+import { DiagnosticsInlinePanel, ChangelogInlinePanel } from "settings_tools.slint";
 
 export component SettingsGeneralView inherits VerticalLayout {
     // Section visibility / search highlight / expanded flags
@@ -76,10 +77,16 @@ export component SettingsGeneralView inherits VerticalLayout {
 
     // Diagnostics & About state
     in property <string> app-version: "0.1.0";
+    in-out property <int> tools-subtab: 0; // 0=Overview, 1=Diagnostics & Logs, 2=Version History
     in property <string> diag-summary: "";
+    in property <bool> diag-monitor-enabled: true;
     in property <bool> diag-verbose: false;
     in property <bool> diag-file-log: false;
+    in property <string> diag-filter-label: "Все";
+    in property <[string]> diag-logs: [];
     in property <string> data-dir-text: "";
+    in property <string> exe-path-text: "";
+    in property <[string]> changelog-lines: [];
 
     // Callbacks
     callback toggle-section(string);
@@ -122,14 +129,17 @@ export component SettingsGeneralView inherits VerticalLayout {
     callback remove-sync-item(string);
     callback sync-files-now();
 
+    callback select-tools-subtab(int);
+    callback toggle-diag-monitor(bool);
     callback set-diag-verbose(bool);
     callback set-diag-file-log(bool);
+    callback cycle-diag-filter();
+    callback refresh-diag-now();
+    callback clear-diag-logs();
     callback copy-diag-report();
     callback save-diag-report();
     callback open-data-folder();
     callback copy-paths();
-    callback open-diagnostics();
-    callback open-changelog();
 
     min-width: 0px;
     spacing: 12px;
@@ -762,73 +772,120 @@ export component SettingsGeneralView inherits VerticalLayout {
         highlighted: root.hi-tools;
         toggled => { root.toggle-section("tools"); }
 
-        SettingRow {
-            title: "asrbox v\{root.app-version} · Portable";
-            subtitle: root.diag-summary != "" ? root.diag-summary : root.data-dir-text;
-            GlassButton {
-                label: Theme.is-ru ? "Папка data" : "Data Folder";
-                compact: true;
-                clicked => { root.open-data-folder(); }
-            }
-            GlassButton {
-                label: Theme.is-ru ? "Пути" : "Copy Paths";
-                compact: true;
-                clicked => { root.copy-paths(); }
-            }
-        }
+        // Compact 3-mode switcher: Overview | Diagnostics & Logs | Version History
+        HorizontalLayout {
+            padding-left: root.width < 400px ? 12px : 16px;
+            padding-right: root.width < 400px ? 12px : 16px;
+            padding-top: 8px;
+            padding-bottom: 6px;
+            spacing: 6px;
 
-        SettingRow {
-            title: Theme.is-ru ? "Подробное логирование (TRACE)" : "Verbose Logging (TRACE)";
-            inline-control: true;
-            GlassSwitch {
-                checked: root.diag-verbose;
-                toggled(v) => { root.set-diag-verbose(v); }
-            }
-        }
-
-        SettingRow {
-            title: Theme.is-ru ? "Запись логов в файл (data/logs)" : "Write Logs to File (data/logs)";
-            inline-control: true;
-            GlassSwitch {
-                checked: root.diag-file-log;
-                toggled(v) => { root.set-diag-file-log(v); }
-            }
-        }
-
-        SettingRow {
-            title: Theme.is-ru ? "Диагностика и история версий" : "Diagnostics & Version History";
-            subtitle: Theme.is-ru
-                ? "Открыть полный журнал событий, метрики модулей и CHANGELOG"
-                : "Open live event log, module metrics and CHANGELOG";
             GlassButton {
                 horizontal-stretch: 1;
-                label: Theme.is-ru ? (root.width < 420px ? "Диагностика →" : "Диагностика и логи →") : "Diagnostics →";
-                variant: "primary";
+                label: Theme.is-ru ? "Обзор" : "Overview";
+                active: root.tools-subtab == 0;
                 compact: true;
-                clicked => { root.open-diagnostics(); }
+                clicked => { root.select-tools-subtab(0); }
             }
             GlassButton {
                 horizontal-stretch: 1;
-                label: Theme.is-ru ? "История версий →" : "Changelog →";
+                label: Theme.is-ru
+                    ? (root.width < 420px ? "Логи" : "Диагностика и логи")
+                    : "Diagnostics";
+                active: root.tools-subtab == 1;
                 compact: true;
-                clicked => { root.open-changelog(); }
+                clicked => { root.select-tools-subtab(1); }
+            }
+            GlassButton {
+                horizontal-stretch: 1;
+                label: Theme.is-ru
+                    ? (root.width < 420px ? "Версии" : "История версий")
+                    : "Changelog";
+                active: root.tools-subtab == 2;
+                compact: true;
+                clicked => { root.select-tools-subtab(2); }
             }
         }
 
-        SettingRow {
-            title: Theme.is-ru ? "Диагностический отчёт" : "Diagnostics Report";
-            GlassButton {
-                horizontal-stretch: 1;
-                label: Theme.is-ru ? "Копировать" : "Copy Report";
-                compact: true;
-                clicked => { root.copy-diag-report(); }
+        if (root.tools-subtab == 0) : VerticalLayout {
+            spacing: 0px;
+
+            SettingRow {
+                title: "asrbox v\{root.app-version} · Portable";
+                subtitle: root.diag-summary != "" ? root.diag-summary : root.data-dir-text;
+                GlassButton {
+                    label: Theme.is-ru ? "Папка data" : "Data Folder";
+                    compact: true;
+                    clicked => { root.open-data-folder(); }
+                }
+                GlassButton {
+                    label: Theme.is-ru ? "Пути" : "Copy Paths";
+                    compact: true;
+                    clicked => { root.copy-paths(); }
+                }
             }
-            GlassButton {
-                horizontal-stretch: 1;
-                label: Theme.is-ru ? "Сохранить" : "Save Report";
-                compact: true;
-                clicked => { root.save-diag-report(); }
+
+            SettingRow {
+                title: Theme.is-ru ? "Подробное логирование (TRACE)" : "Verbose Logging (TRACE)";
+                inline-control: true;
+                GlassSwitch {
+                    checked: root.diag-verbose;
+                    toggled(v) => { root.set-diag-verbose(v); }
+                }
             }
+
+            SettingRow {
+                title: Theme.is-ru ? "Запись логов в файл (data/logs)" : "Write Logs to File (data/logs)";
+                inline-control: true;
+                GlassSwitch {
+                    checked: root.diag-file-log;
+                    toggled(v) => { root.set-diag-file-log(v); }
+                }
+            }
+
+            SettingRow {
+                title: Theme.is-ru ? "Диагностический отчёт" : "Diagnostics Report";
+                GlassButton {
+                    horizontal-stretch: 1;
+                    label: Theme.is-ru ? "Копировать" : "Copy Report";
+                    compact: true;
+                    clicked => { root.copy-diag-report(); }
+                }
+                GlassButton {
+                    horizontal-stretch: 1;
+                    label: Theme.is-ru ? "Сохранить" : "Save Report";
+                    compact: true;
+                    clicked => { root.save-diag-report(); }
+                }
+            }
+        }
+
+        if (root.tools-subtab == 1) : DiagnosticsInlinePanel {
+            diag-summary: root.diag-summary;
+            diag-monitor-enabled: root.diag-monitor-enabled;
+            diag-verbose: root.diag-verbose;
+            diag-file-log: root.diag-file-log;
+            diag-filter-label: root.diag-filter-label;
+            diag-logs: root.diag-logs;
+
+            toggle-monitor(v) => { root.toggle-diag-monitor(v); }
+            set-verbose(v) => { root.set-diag-verbose(v); }
+            set-file-log(v) => { root.set-diag-file-log(v); }
+            cycle-filter => { root.cycle-diag-filter(); }
+            refresh-now => { root.refresh-diag-now(); }
+            clear-logs => { root.clear-diag-logs(); }
+            copy-report => { root.copy-diag-report(); }
+            save-report => { root.save-diag-report(); }
+        }
+
+        if (root.tools-subtab == 2) : ChangelogInlinePanel {
+            app-version: root.app-version;
+            data-dir-text: root.data-dir-text;
+            exe-path-text: root.exe-path-text;
+            changelog-lines: root.changelog-lines;
+
+            open-data-folder => { root.open-data-folder(); }
+            copy-paths => { root.copy-paths(); }
         }
     }
 }

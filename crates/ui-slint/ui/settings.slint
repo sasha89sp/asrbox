@@ -20,7 +20,6 @@ import { SettingsGeneralView } from "settings_general.slint";
 import { SettingsDockView } from "settings_dock.slint";
 import { SettingsWidgetsView } from "settings_widgets.slint";
 import { SettingsOverlayView } from "settings_overlay.slint";
-import { SettingsDiagnosticsView, SettingsChangelogView } from "settings_tools.slint";
 
 component NavItem inherits Rectangle {
     in property <int> icon-kind: 0;
@@ -99,7 +98,8 @@ export component SettingsWindow inherits Window {
     private property <bool> drawer-open: false;
 
     in property <string> app-version: "0.1.0";
-    in-out property <int> active-tab: 0; // 0=General, 1=Dock, 2=Widgets, 3=Overlay, 4=Diag, 5=Changelog
+    in-out property <int> active-tab: 0; // 0=General, 1=Dock, 2=Widgets, 3=Overlay
+    in-out property <int> tools-subtab: 0; // 0=Overview, 1=Diagnostics, 2=Changelog
     in-out property <string> search-query: "";
     in property <string> status-banner: "";
 
@@ -252,12 +252,17 @@ export component SettingsWindow inherits Window {
     callback maximize-window();
     callback close-window();
     callback search-changed(string);
+    callback tab-changed(int);
     callback dispatch(string, string);
     callback save-webdav-server(int, string, string, string, string);
     callback save-gh-settings(string, string, string);
 
     public function reset-scroll() {
         scroll.content-y = 0px;
+    }
+
+    public function scroll-to-bottom() {
+        scroll.content-y = -Math.max(0px, body-col.preferred-height - scroll.visible-height);
     }
 
     // Outer Concentric Fluent Glass frame (8px matches Windows 11 DWMWCP_ROUND)
@@ -340,6 +345,7 @@ export component SettingsWindow inherits Window {
                             clicked => {
                                 root.active-tab = 0;
                                 scroll.content-y = 0px;
+                                root.tab-changed(0);
                             }
                         }
                         NavItem {
@@ -350,6 +356,7 @@ export component SettingsWindow inherits Window {
                             clicked => {
                                 root.active-tab = 1;
                                 scroll.content-y = 0px;
+                                root.tab-changed(1);
                             }
                         }
                         NavItem {
@@ -360,6 +367,7 @@ export component SettingsWindow inherits Window {
                             clicked => {
                                 root.active-tab = 2;
                                 scroll.content-y = 0px;
+                                root.tab-changed(2);
                             }
                         }
                         NavItem {
@@ -370,33 +378,7 @@ export component SettingsWindow inherits Window {
                             clicked => {
                                 root.active-tab = 3;
                                 scroll.content-y = 0px;
-                            }
-                        }
-
-                        Rectangle {
-                            height: 1px;
-                            background: Theme.divider-color;
-                        }
-
-                        NavItem {
-                            icon-kind: 6;
-                            icon-only: !root.is-desktop;
-                            label: Theme.is-ru ? "Диагностика и логи" : "Diagnostics";
-                            active: root.active-tab == 4;
-                            clicked => {
-                                root.active-tab = 4;
-                                scroll.content-y = 0px;
-                                root.dispatch("refresh_diag", "");
-                            }
-                        }
-                        NavItem {
-                            icon-kind: 7;
-                            icon-only: !root.is-desktop;
-                            label: Theme.is-ru ? "История версий" : "Changelog";
-                            active: root.active-tab == 5;
-                            clicked => {
-                                root.active-tab = 5;
-                                scroll.content-y = 0px;
+                                root.tab-changed(3);
                             }
                         }
 
@@ -477,8 +459,6 @@ export component SettingsWindow inherits Window {
                                     root.active-tab == 1 ? (Theme.is-ru ? "Док-панели" : "Dock Panels") :
                                     root.active-tab == 2 ? (Theme.is-ru ? "Виджеты" : "Widgets") :
                                     root.active-tab == 3 ? (Theme.is-ru ? "Игровой оверлей" : "Game Overlay") :
-                                    root.active-tab == 4 ? (Theme.is-ru ? "Диагностика и логи" : "Diagnostics & Logs") :
-                                    root.active-tab == 5 ? (Theme.is-ru ? "История версий" : "Version History") :
                                     (Theme.is-ru ? "Общие настройки" : "General Settings");
                                 color: Theme.text-primary;
                                 font-size: root.is-mobile ? 17px : 20px;
@@ -530,7 +510,7 @@ export component SettingsWindow inherits Window {
                         vertical-stretch: 1;
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
-                        VerticalLayout {
+                        body-col := VerticalLayout {
                             width: Math.max(0px, scroll.visible-width);
                             padding-left: root.is-mobile ? 12px : 22px;
                             padding-right: root.is-mobile ? 12px : 22px;
@@ -576,10 +556,16 @@ export component SettingsWindow inherits Window {
                                 sync-status: root.sync-status;
                                 sync-items: root.sync-items;
                                 app-version: root.app-version;
+                                tools-subtab <=> root.tools-subtab;
                                 diag-summary: root.diag-summary;
+                                diag-monitor-enabled: root.diag-monitor-enabled;
                                 diag-verbose: root.diag-verbose;
                                 diag-file-log: root.diag-file-log;
+                                diag-filter-label: root.diag-filter-label;
+                                diag-logs: root.diag-logs;
                                 data-dir-text: root.data-dir-text;
+                                exe-path-text: root.exe-path-text;
+                                changelog-lines: root.changelog-lines;
 
                                 toggle-section(id) => { root.dispatch("toggle_section", id); }
                                 set-dark-mode(v) => { root.dispatch("set_dark_mode", v ? "1" : "0"); }
@@ -615,21 +601,20 @@ export component SettingsWindow inherits Window {
                                 pick-sync-folder => { root.dispatch("pick_sync_folder", ""); }
                                 remove-sync-item(id) => { root.dispatch("remove_sync_item", id); }
                                 sync-files-now => { root.dispatch("sync_files_now", ""); }
+                                select-tools-subtab(i) => {
+                                    root.tools-subtab = i;
+                                    root.dispatch("select_tools_subtab", "\{i}");
+                                }
+                                toggle-diag-monitor(v) => { root.dispatch("toggle_diag_monitor", v ? "1" : "0"); }
                                 set-diag-verbose(v) => { root.dispatch("set_diag_verbose", v ? "1" : "0"); }
                                 set-diag-file-log(v) => { root.dispatch("set_diag_file_log", v ? "1" : "0"); }
+                                cycle-diag-filter => { root.dispatch("cycle_diag_filter", ""); }
+                                refresh-diag-now => { root.dispatch("refresh_diag", ""); }
+                                clear-diag-logs => { root.dispatch("clear_diag_logs", ""); }
                                 copy-diag-report => { root.dispatch("copy_diag_report", ""); }
                                 save-diag-report => { root.dispatch("save_diag_report", ""); }
                                 open-data-folder => { root.dispatch("open_data_folder", ""); }
                                 copy-paths => { root.dispatch("copy_paths", ""); }
-                                open-diagnostics => {
-                                    root.active-tab = 4;
-                                    scroll.content-y = 0px;
-                                    root.dispatch("refresh_diag", "");
-                                }
-                                open-changelog => {
-                                    root.active-tab = 5;
-                                    scroll.content-y = 0px;
-                                }
                             }
 
                             if (root.active-tab == 1) : SettingsDockView {
@@ -812,36 +797,6 @@ export component SettingsWindow inherits Window {
                                 apply-size-preset(w, h) => { root.dispatch("ov_preset", "\{w}|\{h}"); }
                                 open-overlay-cfg => { root.dispatch("open_overlay_cfg", ""); }
                             }
-
-                            if (root.active-tab == 4) : SettingsDiagnosticsView {
-                                diag-summary: root.diag-summary;
-                                diag-monitor-enabled: root.diag-monitor-enabled;
-                                diag-verbose: root.diag-verbose;
-                                diag-file-log: root.diag-file-log;
-                                diag-filter-label: root.diag-filter-label;
-                                modules: root.modules;
-                                diag-logs: root.diag-logs;
-
-                                toggle-monitor(v) => { root.dispatch("toggle_diag_monitor", v ? "1" : "0"); }
-                                set-verbose(v) => { root.dispatch("set_diag_verbose", v ? "1" : "0"); }
-                                set-file-log(v) => { root.dispatch("set_diag_file_log", v ? "1" : "0"); }
-                                cycle-filter => { root.dispatch("cycle_diag_filter", ""); }
-                                refresh-now => { root.dispatch("refresh_diag", ""); }
-                                clear-logs => { root.dispatch("clear_diag_logs", ""); }
-                                copy-report => { root.dispatch("copy_diag_report", ""); }
-                                save-report => { root.dispatch("save_diag_report", ""); }
-                                restart-module(id) => { root.dispatch("restart_module", id); }
-                            }
-
-                            if (root.active-tab == 5) : SettingsChangelogView {
-                                app-version: root.app-version;
-                                data-dir-text: root.data-dir-text;
-                                exe-path-text: root.exe-path-text;
-                                changelog-lines: root.changelog-lines;
-
-                                open-data-folder => { root.dispatch("open_data_folder", ""); }
-                                copy-paths => { root.dispatch("copy_paths", ""); }
-                            }
                         }
                     }
                 }
@@ -930,6 +885,7 @@ export component SettingsWindow inherits Window {
                             root.active-tab = 0;
                             scroll.content-y = 0px;
                             root.drawer-open = false;
+                            root.tab-changed(0);
                         }
                     }
                     NavItem {
@@ -940,6 +896,7 @@ export component SettingsWindow inherits Window {
                             root.active-tab = 1;
                             scroll.content-y = 0px;
                             root.drawer-open = false;
+                            root.tab-changed(1);
                         }
                     }
                     NavItem {
@@ -950,6 +907,7 @@ export component SettingsWindow inherits Window {
                             root.active-tab = 2;
                             scroll.content-y = 0px;
                             root.drawer-open = false;
+                            root.tab-changed(2);
                         }
                     }
                     NavItem {
@@ -960,33 +918,7 @@ export component SettingsWindow inherits Window {
                             root.active-tab = 3;
                             scroll.content-y = 0px;
                             root.drawer-open = false;
-                        }
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.divider-color;
-                    }
-
-                    NavItem {
-                        icon-kind: 6;
-                        label: Theme.is-ru ? "Диагностика и логи" : "Diagnostics";
-                        active: root.active-tab == 4;
-                        clicked => {
-                            root.active-tab = 4;
-                            scroll.content-y = 0px;
-                            root.drawer-open = false;
-                            root.dispatch("refresh_diag", "");
-                        }
-                    }
-                    NavItem {
-                        icon-kind: 7;
-                        label: Theme.is-ru ? "История версий" : "Changelog";
-                        active: root.active-tab == 5;
-                        clicked => {
-                            root.active-tab = 5;
-                            scroll.content-y = 0px;
-                            root.drawer-open = false;
+                            root.tab-changed(3);
                         }
                     }
 

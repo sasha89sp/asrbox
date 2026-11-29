@@ -117,9 +117,11 @@ impl<I: IconProvider> AppController<I> {
         let mut added = 0usize;
         if let Some(c) = cfgs.iter_mut().find(|d| d.id == id) {
             for p in picked {
+                let orig_label = asrbox_mod_dock::default_label_for_path(&p);
                 let target = localize_shortcut_path(&p, &sc_dir);
                 let nid = c.next_item_id();
-                if let Ok(item) = DockItem::from_dropped_path(nid, target) {
+                if let Ok(mut item) = DockItem::from_dropped_path(nid, target) {
+                    item.label = orig_label;
                     c.items.push(item);
                     added += 1;
                 }

@@ -17,16 +17,13 @@ fn compute_dock_size(cfg: &DockConfig) -> (u32, u32) {
     let pad = u32::from(cfg.padding_px.clamp(4, 48));
     let gap = u32::from(cfg.item_spacing_px.min(48));
     let lm = cfg.label_mode.to_index();
-    let tile_w = if lm == 2 {
-        icon + frame2 + 88
-    } else {
-        icon + frame2
+    let tile_span = icon + frame2;
+    let (tile_w, tile_h) = match lm {
+        2 => (tile_span.max(58), tile_span + 18),
+        3 => (104, 30),
+        _ => (tile_span, tile_span),
     };
-    let tile_h = if lm == 1 {
-        icon + frame2 + 18
-    } else {
-        icon + frame2
-    };
+    let settings_span = if lm == 3 { 30 } else { tile_span };
     let horiz = cfg.edge.is_horizontal();
     let mut main_len = pad * 2;
     let mut count = 0u32;
@@ -45,7 +42,7 @@ fn compute_dock_size(cfg: &DockConfig) -> (u32, u32) {
         count += 1;
     }
     if cfg.show_settings_button {
-        main_len += icon + frame2;
+        main_len += settings_span;
         count += 1;
     }
     if count > 1 {
@@ -53,16 +50,18 @@ fn compute_dock_size(cfg: &DockConfig) -> (u32, u32) {
     }
     let main_total = main_len + 4;
     let cross_total = (if horiz { tile_h } else { tile_w }) + pad * 2 + 4;
+    let min_cross = if lm == 3 { 42 } else { 56 };
     if horiz {
-        (main_total.max(88), cross_total.max(56))
+        (main_total.max(88), cross_total.max(min_cross))
     } else {
-        (cross_total.max(56), main_total.max(88))
+        (cross_total.max(min_cross), main_total.max(88))
     }
 }
 
 pub fn compute_dock_rect(
     cfg: &DockConfig,
     work_area: PixelRect,
+    virtual_rect: PixelRect,
     scale_factor: f64,
 ) -> (i32, i32, u32, u32) {
     let (w, h) = compute_dock_size(cfg);
@@ -70,10 +69,10 @@ pub fn compute_dock_rect(
     let phys_w = (f64::from(w) * sf).round() as i32;
     let phys_h = (f64::from(h) * sf).round() as i32;
     if let Some((fx, fy)) = cfg.free_pos {
-        let min_x = work_area.x - (phys_w / 2);
-        let max_x = work_area.x + work_area.width as i32 - 32;
-        let min_y = work_area.y;
-        let max_y = work_area.y + work_area.height as i32 - 32;
+        let min_x = virtual_rect.x - phys_w + 32;
+        let max_x = virtual_rect.x + virtual_rect.width as i32 - 32;
+        let min_y = virtual_rect.y;
+        let max_y = virtual_rect.y + virtual_rect.height as i32 - 32;
         return (fx.clamp(min_x, max_x), fy.clamp(min_y, max_y), w, h);
     }
     let margin = (f64::from(cfg.edge_margin_px) * sf).round() as i32;

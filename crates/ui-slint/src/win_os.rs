@@ -91,6 +91,16 @@ pub fn primary_work_area() -> PixelRect {
 }
 
 #[cfg(windows)]
+pub fn virtual_screen_rect() -> PixelRect {
+    asrbox_platform_windows::virtual_screen_rect()
+}
+
+#[cfg(not(windows))]
+pub fn virtual_screen_rect() -> PixelRect {
+    primary_work_area()
+}
+
+#[cfg(windows)]
 pub fn cred_load(target: &str) -> Result<Option<(String, String)>, String> {
     asrbox_platform_windows::cred_load(target)
 }

@@ -25,13 +25,13 @@ impl<I: IconProvider> AppController<I> {
         host: &mut H,
         tab: BrowserTab,
     ) {
-        let tab_idx = match &tab {
-            BrowserTab::Diagnostics => 4,
-            BrowserTab::VersionHistory => 5,
-            BrowserTab::Main | BrowserTab::WebDavBrowser { .. } => 0,
+        let (tab_idx, sub_idx) = match &tab {
+            BrowserTab::Diagnostics => (0, 1),
+            BrowserTab::VersionHistory => (0, 2),
+            BrowserTab::Main | BrowserTab::WebDavBrowser { .. } => (0, 0),
         };
         self.settings_ui.open_browser_tab(tab);
-        self.open_slint_settings_raw(host, tab_idx, 0);
+        self.open_slint_settings_raw(host, tab_idx, sub_idx);
     }
 
     pub(crate) fn apply_appearance_change<H: DockPlatform + WidgetPlatform + ToolsPlatform>(

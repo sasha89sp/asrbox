@@ -44,19 +44,11 @@ impl SlintUiBridge {
         }
     }
 
-    pub(crate) fn open_settings(
-        &mut self,
-        tab: i32,
-        subtab: i32,
-        status: &UiRuntimeStatus,
-    ) -> Result<(), String> {
+    pub(crate) fn ensure_settings_started(&mut self, tab: i32, subtab: i32) -> Result<(), String> {
         self.reap_exited();
         if self.settings.is_some() {
             let tab_line = format!("TAB|{tab}|{subtab}");
-            let status_line = encode_runtime_status(status);
-            if send_line(&mut self.settings, &tab_line)
-                && send_line(&mut self.settings, &status_line)
-            {
+            if send_line(&mut self.settings, &tab_line) {
                 return Ok(());
             }
             stop_handle(&mut self.settings);
@@ -68,12 +60,7 @@ impl SlintUiBridge {
             "--subtab".to_owned(),
             subtab.to_string(),
         ];
-        let mut handle = self.spawn_ui_process(UiProcKind::Settings, &args)?;
-        let line = encode_runtime_status(status);
-        if let Some(stdin) = handle.stdin.as_mut() {
-            let _ = writeln!(stdin, "{line}");
-            let _ = stdin.flush();
-        }
+        let handle = self.spawn_ui_process(UiProcKind::Settings, &args)?;
         self.settings = Some(handle);
         Ok(())
     }

@@ -5,6 +5,7 @@ mod layout_ops;
 pub mod render;
 mod render_marks;
 mod render_ops;
+pub mod shortcuts;
 pub mod state;
 pub mod storage;
 
@@ -26,6 +27,10 @@ pub use layout::{
     DockLayout, DockSlotLayout, HoverVisualState, Point, Rect, SlotKind,
 };
 pub use render::{render_dock_frame, render_dock_widget_frame, DockRenderOverlay};
+pub use shortcuts::{
+    cleanup_unused_shortcuts, is_inside_dir, is_shortcut_file, localize_existing_docks,
+    localize_shortcut_path, shortcuts_dir_for_config,
+};
 pub use state::{DockEvent, DockInstance, DockMetrics, DockStepEffect};
 pub use storage::{load_docks_from_file, parse_docks, save_docks_to_file, serialize_docks};
 

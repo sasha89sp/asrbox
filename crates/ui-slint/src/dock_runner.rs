@@ -7,7 +7,11 @@ use std::time::{Duration, Instant};
 
 use asrbox_core::{decode_supervisor_cmd, SupervisorCmd, WorkerMsg};
 use asrbox_mod_about::AppPaths;
-use asrbox_mod_dock::{load_docks_from_file, save_docks_to_file, DockConfig, DockId, DockItem};
+use asrbox_mod_dock::{
+    cleanup_unused_shortcuts, default_label_for_path, load_docks_from_file,
+    localize_existing_docks, localize_shortcut_path, save_docks_to_file, shortcuts_dir_for_config,
+    DockConfig, DockId, DockItem,
+};
 use asrbox_platform_api::{
     load_appearance_config, load_menu_config, AppearanceConfig, DockMenuAction, DockMenuVisibility,
     PixelRect,
@@ -23,14 +27,14 @@ use crate::generated::ui::DockWindow;
 use crate::settings_state::apply_theme_to_window;
 use crate::vibrancy::{
     apply_acrylic_vibrancy, apply_window_opacity, configure_desktop_window, enforce_skip_taskbar,
-    install_dock_window_hooks, move_window_to, resize_window_to, select_winit_backend,
-    set_window_layer, set_window_visible, start_window_drag, window_hwnd_raw, winit_scale_factor,
+    install_dock_window_hooks, select_winit_backend, set_window_bounds, set_window_layer,
+    set_window_visible, start_window_drag, window_hwnd_raw, window_outer_pos, winit_scale_factor,
     DesktopWindowSpec,
 };
 use crate::win_os::{
     activate_or_launch, emit_config_changed, emit_open_settings, emit_worker_log, emit_worker_msg,
     is_parent_alive, open_item_location, open_text_file, pick_icon_file, primary_work_area,
-    running_exe_names, show_dock_native_menu, show_folder_native_popup,
+    running_exe_names, show_dock_native_menu, show_folder_native_popup, virtual_screen_rect,
 };
 
 struct DockHostState {
@@ -44,12 +48,16 @@ struct DockHostState {
     windows: HashMap<DockId, DockWindow>,
     icons: DockIconCache,
     running_exes: HashSet<String>,
-    ignore_bounds_until: Instant,
+    drag_active_until: HashMap<DockId, Instant>,
 }
 
 impl DockHostState {
     fn persist(&self) {
         let _ = save_docks_to_file(&self.paths.docks_cfg, &self.configs, &self.app_version);
+    }
+
+    fn shortcuts_dir(&self) -> PathBuf {
+        shortcuts_dir_for_config(&self.paths.docks_cfg)
     }
 }
 
@@ -74,6 +82,10 @@ pub fn run_dock_host(
     if configs.is_empty() {
         configs.push(DockConfig::new(1, "Док 1"));
     }
+    let sc_dir = shortcuts_dir_for_config(&paths.docks_cfg);
+    if localize_existing_docks(&mut configs, &sc_dir) {
+        let _ = save_docks_to_file(&paths.docks_cfg, &configs, app_version);
+    }
     let base_dir = paths
         .data_dir
         .parent()
@@ -89,7 +101,7 @@ pub fn run_dock_host(
         windows: HashMap::new(),
         icons: DockIconCache::new(base_dir),
         running_exes: running_exe_names(),
-        ignore_bounds_until: Instant::now() + Duration::from_millis(800),
+        drag_active_until: HashMap::new(),
     };
     DOCK_HOST.with(|slot| *slot.borrow_mut() = Some(state));
     sync_all_docks();
@@ -130,9 +142,14 @@ fn reload_docks_from_disk() {
         if let Some(s) = slot.borrow_mut().as_mut() {
             s.appearance = load_appearance_config(&s.paths.appearance_cfg);
             s.vis = load_menu_config(&s.paths.menus_cfg).dock;
-            if let Ok(fresh) = load_docks_from_file(&s.paths.docks_cfg) {
+            if let Ok(mut fresh) = load_docks_from_file(&s.paths.docks_cfg) {
                 if !fresh.is_empty() {
+                    let sc_dir = s.shortcuts_dir();
+                    let migrated = localize_existing_docks(&mut fresh, &sc_dir);
                     s.configs = fresh;
+                    if migrated {
+                        s.persist();
+                    }
                 }
             }
         }
@@ -149,7 +166,14 @@ fn handle_supervisor_cmd(cmd: SupervisorCmd) {
             true
         }),
         SupervisorCmd::ToggleDock(id) => mutate_docks(|s| toggle_dock_config(&mut s.configs, id)),
-        SupervisorCmd::RemoveDock(id) => mutate_docks(|s| remove_dock_config(&mut s.configs, id)),
+        SupervisorCmd::RemoveDock(id) => mutate_docks(|s| {
+            let ok = remove_dock_config(&mut s.configs, id);
+            if ok {
+                let sc_dir = s.shortcuts_dir();
+                cleanup_unused_shortcuts(&s.configs, &sc_dir);
+            }
+            ok
+        }),
         SupervisorCmd::Shutdown => shutdown_dock_host(),
         _ => {}
     }
@@ -170,8 +194,8 @@ fn sync_all_docks() {
         let Some(s) = guard.as_mut() else {
             return;
         };
-        s.ignore_bounds_until = Instant::now() + Duration::from_millis(700);
         let work_area = primary_work_area();
+        let virtual_rect = virtual_screen_rect();
         let can_remove = s.configs.len() > 1;
         let active_ids: HashSet<DockId> = s
             .configs
@@ -189,7 +213,7 @@ fn sync_all_docks() {
         let configs = s.configs.clone();
         for cfg in &configs {
             if !s.safe_mode && cfg.enabled {
-                sync_single_dock(s, cfg, work_area, can_remove);
+                sync_single_dock(s, cfg, work_area, virtual_rect, can_remove);
             }
         }
     });
@@ -199,11 +223,12 @@ fn sync_single_dock(
     s: &mut DockHostState,
     cfg: &DockConfig,
     work_area: PixelRect,
+    virtual_rect: PixelRect,
     can_remove: bool,
 ) {
     if let Some(win) = s.windows.get(&cfg.id) {
         let sf = winit_scale_factor(win.window());
-        let (x, y, width, height) = compute_dock_rect(cfg, work_area, sf);
+        let (x, y, width, height) = compute_dock_rect(cfg, work_area, virtual_rect, sf);
         let dark = apply_theme_to_window(win, s.appearance);
         if dark != s.dark {
             s.dark = dark;
@@ -212,8 +237,7 @@ fn sync_single_dock(
         sync_dock_window(win, cfg, &s.running_exes, &mut s.icons, can_remove);
         set_window_layer(win.window(), cfg.layer);
         apply_window_opacity(win.window(), cfg.opacity_percent);
-        resize_window_to(win.window(), width, height);
-        move_window_to(win.window(), x, y);
+        set_window_bounds(win.window(), x, y, width, height);
         set_window_visible(win.window(), true);
     } else if let Ok(win) = DockWindow::new() {
         let dark = apply_theme_to_window(&win, s.appearance);
@@ -222,7 +246,7 @@ fn sync_single_dock(
         wire_dock_window(&win, cfg.id);
         let _ = win.show();
         let sf = winit_scale_factor(win.window());
-        let (x, y, width, height) = compute_dock_rect(cfg, work_area, sf);
+        let (x, y, width, height) = compute_dock_rect(cfg, work_area, virtual_rect, sf);
         configure_desktop_window(
             win.window(),
             DesktopWindowSpec {
@@ -230,37 +254,62 @@ fn sync_single_dock(
                 y,
                 width,
                 height,
-                min_w: 88,
-                min_h: 56,
+                min_w: 64,
+                min_h: 42,
                 resizable: false,
                 layer: cfg.layer,
                 dark,
                 opacity_percent: cfg.opacity_percent,
             },
         );
-        let cfg_snap = cfg.clone();
+        let dock_id = cfg.id;
         for delay_ms in [60u64, 250u64] {
             let weak = win.as_weak();
-            let cfg_c = cfg_snap.clone();
             Timer::single_shot(Duration::from_millis(delay_ms), move || {
-                if let Some(u) = weak.upgrade() {
-                    let sf_now = winit_scale_factor(u.window());
-                    let (nx, ny, nw, nh) = compute_dock_rect(&cfg_c, work_area, sf_now);
-                    resize_window_to(u.window(), nw, nh);
-                    move_window_to(u.window(), nx, ny);
-                    enforce_skip_taskbar(u.window());
-                }
+                reapply_live_dock_bounds(dock_id, &weak);
             });
         }
         s.windows.insert(cfg.id, win);
     }
 }
 
+fn reapply_live_dock_bounds(dock_id: DockId, weak: &slint::Weak<DockWindow>) {
+    let Some(u) = weak.upgrade() else {
+        return;
+    };
+    let live_cfg = DOCK_HOST.with(|slot| {
+        let g = slot.borrow();
+        let s = g.as_ref()?;
+        if s.drag_active_until
+            .get(&dock_id)
+            .is_some_and(|until| Instant::now() <= *until)
+        {
+            return None;
+        }
+        s.configs.iter().find(|c| c.id == dock_id).cloned()
+    });
+    let Some(cfg) = live_cfg else {
+        return;
+    };
+    let wa = primary_work_area();
+    let vr = virtual_screen_rect();
+    let sf = winit_scale_factor(u.window());
+    let (nx, ny, nw, nh) = compute_dock_rect(&cfg, wa, vr, sf);
+    enforce_skip_taskbar(u.window());
+    set_window_bounds(u.window(), nx, ny, nw, nh);
+}
+
 fn wire_dock_window(win: &DockWindow, dock_id: DockId) {
     let w = win.as_weak();
     win.on_drag_window(move || {
-        if let Some(u) = w.upgrade() {
-            start_window_drag(u.window());
+        let Some(u) = w.upgrade() else {
+            return;
+        };
+        set_drag_active(dock_id, Duration::from_secs(60));
+        start_window_drag(u.window());
+        set_drag_active(dock_id, Duration::from_millis(350));
+        if let Some((x, y)) = window_outer_pos(u.window()) {
+            persist_dragged_pos(dock_id, x, y);
         }
     });
     win.on_open_settings(|| emit_open_settings("dock"));
@@ -275,15 +324,40 @@ fn wire_dock_window(win: &DockWindow, dock_id: DockId) {
     );
 }
 
+fn set_drag_active(dock_id: DockId, ttl: Duration) {
+    DOCK_HOST.with(|slot| {
+        if let Some(s) = slot.borrow_mut().as_mut() {
+            s.drag_active_until.insert(dock_id, Instant::now() + ttl);
+        }
+    });
+}
+
+fn persist_dragged_pos(dock_id: DockId, x: i32, y: i32) {
+    DOCK_HOST.with(|slot| {
+        if let Some(s) = slot.borrow_mut().as_mut() {
+            if let Some(cfg) = s.configs.iter_mut().find(|c| c.id == dock_id) {
+                if !cfg.locked && cfg.free_pos != Some((x, y)) {
+                    cfg.free_pos = Some((x, y));
+                    s.persist();
+                }
+            }
+        }
+    });
+}
+
 fn handle_dock_moved(dock_id: DockId, x: i32, y: i32) {
     DOCK_HOST.with(|slot| {
         let mut g = slot.borrow_mut();
-        let Some(s) = g
-            .as_mut()
-            .filter(|s| Instant::now() >= s.ignore_bounds_until)
-        else {
+        let Some(s) = g.as_mut() else {
             return;
         };
+        let is_user_drag = s
+            .drag_active_until
+            .get(&dock_id)
+            .is_some_and(|until| Instant::now() <= *until);
+        if !is_user_drag {
+            return;
+        }
         if let Some(cfg) = s.configs.iter_mut().find(|c| c.id == dock_id) {
             if !cfg.locked && cfg.free_pos != Some((x, y)) {
                 cfg.free_pos = Some((x, y));
@@ -313,6 +387,7 @@ fn mutate_docks(f: impl FnOnce(&mut DockHostState) -> bool) {
 
 fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
     mutate_docks(|s| {
+        let sc_dir = s.shortcuts_dir();
         let Some(cfg) = s.configs.iter_mut().find(|c| c.id == dock_id) else {
             return false;
         };
@@ -324,8 +399,11 @@ fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
             );
             return false;
         }
+        let orig_label = default_label_for_path(&path);
+        let target = localize_shortcut_path(&path, &sc_dir);
         let next_id = cfg.next_item_id();
-        DockItem::from_dropped_path(next_id, path).is_ok_and(|item| {
+        DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
+            item.label = orig_label;
             cfg.items.push(item);
             true
         })
@@ -394,7 +472,14 @@ fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
             s.safe_mode = false;
             true
         }),
-        DockMenuAction::RemoveDock => mutate_docks(|s| remove_dock_config(&mut s.configs, dock_id)),
+        DockMenuAction::RemoveDock => mutate_docks(|s| {
+            let ok = remove_dock_config(&mut s.configs, dock_id);
+            if ok {
+                let sc_dir = s.shortcuts_dir();
+                cleanup_unused_shortcuts(&s.configs, &sc_dir);
+            }
+            ok
+        }),
         DockMenuAction::OpenItemFolder(id) => open_dock_item_folder(dock_id, id),
         DockMenuAction::ChooseItemIcon(id) => {
             if let Ok(Some(picked)) = pick_icon_file() {
@@ -403,13 +488,22 @@ fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
                 });
             }
         }
-        other => mutate_docks(|s| {
-            let icons = &mut s.icons;
-            s.configs
-                .iter_mut()
-                .find(|c| c.id == dock_id)
-                .is_some_and(|cfg| apply_native_dock_action(cfg, icons, other))
-        }),
+        other => {
+            let is_remove = matches!(other, DockMenuAction::RemoveItem(_));
+            mutate_docks(|s| {
+                let icons = &mut s.icons;
+                let ok = s
+                    .configs
+                    .iter_mut()
+                    .find(|c| c.id == dock_id)
+                    .is_some_and(|cfg| apply_native_dock_action(cfg, icons, other));
+                if ok && is_remove {
+                    let sc_dir = s.shortcuts_dir();
+                    cleanup_unused_shortcuts(&s.configs, &sc_dir);
+                }
+                ok
+            });
+        }
     }
 }
 

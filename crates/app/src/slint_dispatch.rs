@@ -26,11 +26,12 @@ impl<I: IconProvider> AppController<I> {
             SettingsTab::Widgets => 2,
             SettingsTab::Overlay => 3,
         };
-        let sub_idx = match sub {
-            WidgetSubTab::Calendar => 0,
-            WidgetSubTab::SysMonitor => 1,
-            WidgetSubTab::Weather => 2,
-            WidgetSubTab::Notes => 3,
+        let sub_idx = match (tab, sub) {
+            (SettingsTab::Widgets, WidgetSubTab::Calendar) => 0,
+            (SettingsTab::Widgets, WidgetSubTab::SysMonitor) => 1,
+            (SettingsTab::Widgets, WidgetSubTab::Weather) => 2,
+            (SettingsTab::Widgets, WidgetSubTab::Notes) => 3,
+            _ => 0,
         };
         self.open_slint_settings_raw(host, tab_idx, sub_idx);
     }
@@ -41,11 +42,13 @@ impl<I: IconProvider> AppController<I> {
         tab_idx: i32,
         sub_idx: i32,
     ) {
-        let status = self.build_ui_runtime_status(host);
-        if let Err(err) = self.slint_ui.open_settings(tab_idx, sub_idx, &status) {
+        if let Err(err) = self.slint_ui.ensure_settings_started(tab_idx, sub_idx) {
             self.debug
                 .log(host.local_time_now(), LogLevel::Error, "settings", err);
+            return;
         }
+        let status = self.build_ui_runtime_status(host);
+        self.slint_ui.send_settings_status(&status);
     }
 
     pub(crate) fn notify_slint_refresh<H: ToolsPlatform>(

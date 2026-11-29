@@ -16,7 +16,7 @@
 - `src/docks.rs` — `DockManager`: жизненный цикл док-панелей, обновление окон на месте, видимость пунктов ПКМ (`DockMenuVisibility`), индикатор запущенных приложений и `docks.cfg`.
 - `src/dock_events.rs` — диспетчер событий док-панелей для `inproc`-режима (`handle_dock_event`).
 - `src/dock_ops.rs` — обработка меню и кликов док-панели, запуск анимации отскока, загрузка иконок, резолв `.exe` и отрисовка кадров.
-- `src/dock_shortcuts.rs` — портативное копирование `.lnk`/`.url` в `data/shortcuts/`, автомиграция внешних ярлыков и очистка неиспользуемых копий.
+- `src/dock_shortcuts.rs` — реэкспорт портативного копирования/очистки `.lnk`/`.url` из `asrbox_mod_dock::shortcuts`.
 - `src/dock_drag.rs` — `DockDragState`: перетаскивание значков/разделителей (с проверкой `lock_items`), удаление и свободное перемещение откреплённого дока.
 - `src/backup_ctl.rs` — `BackupController`: локальные `.zip`-бэкапы (`mod-backup`), мультисерверная выгрузка, WebDAV-черновик и синхронизация файлов/папок.
 - `src/github_ctl.rs` — шифрование бэкапов AES-256 (Credential Manager + CSPRNG) и скачивание/включение в бэкап исходного кода с GitHub.

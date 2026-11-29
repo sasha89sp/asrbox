@@ -19,8 +19,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetCursorPos, GetWindowLongPtrW, IsWindowVisible, LoadCursorW,
-    RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, IDC_ARROW,
+    CreateWindowExW, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, IsWindowVisible,
+    LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+    IDC_ARROW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
     SW_SHOWNOACTIVATE, WINDOW_LONG_PTR_INDEX, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_POPUP,
@@ -174,6 +175,30 @@ pub fn cursor_screen_pos() -> PixelPoint {
         let _ = GetCursorPos(&mut pt);
     }
     PixelPoint { x: pt.x, y: pt.y }
+}
+
+pub fn virtual_screen_rect() -> PixelRect {
+    // SAFETY: GetSystemMetrics queries read-only desktop virtual screen dimensions.
+    unsafe {
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if w > 0 && h > 0 {
+            return PixelRect {
+                x,
+                y,
+                width: w as u32,
+                height: h as u32,
+            };
+        }
+    }
+    crate::query_primary_work_area().unwrap_or(PixelRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    })
 }
 
 pub fn show_dock_native_menu(

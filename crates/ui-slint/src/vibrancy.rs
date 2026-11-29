@@ -225,10 +225,10 @@ pub fn configure_desktop_window(window: &slint::Window, spec: DesktopWindowSpec)
         #[cfg(windows)]
         {
             let hwnd = extract_hwnd(w);
+            hide_from_taskbar_winit(w);
             apply_bounds_phys(w, spec.x, spec.y, lw, lh);
             asrbox_platform_windows::apply_dwm_frameless_style(hwnd, spec.dark, false);
             asrbox_platform_windows::set_window_opacity_alpha(hwnd, spec.opacity_percent);
-            hide_from_taskbar_winit(w);
             asrbox_platform_windows::force_redraw_hwnd(hwnd);
         }
         #[cfg(not(windows))]
@@ -282,6 +282,28 @@ pub fn move_window_to(window: &slint::Window, x: i32, y: i32) {
         #[cfg(windows)]
         asrbox_platform_windows::move_window_phys(extract_hwnd(w), x, y);
     });
+}
+
+pub fn set_window_bounds(window: &slint::Window, x: i32, y: i32, width: u32, height: u32) {
+    let lw = width.max(64);
+    let lh = height.max(48);
+    window.set_size(slint::LogicalSize::new(lw as f32, lh as f32));
+    let _ = window.with_winit_window(|w| {
+        let _ = w.request_inner_size(LogicalSize::new(lw, lh));
+        w.set_outer_position(PhysicalPosition::new(x, y));
+        #[cfg(windows)]
+        apply_bounds_phys(w, x, y, lw, lh);
+    });
+}
+
+pub fn window_outer_pos(window: &slint::Window) -> Option<(i32, i32)> {
+    let mut pos = None;
+    let _ = window.with_winit_window(|w| {
+        if let Ok(p) = w.outer_position() {
+            pos = Some((p.x, p.y));
+        }
+    });
+    pos
 }
 
 pub fn resize_window_to(window: &slint::Window, width: u32, height: u32) {
