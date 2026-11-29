@@ -4,7 +4,7 @@ use std::rc::Rc;
 use asrbox_core::{load_modules_config, IsolationMode, ModuleId};
 use asrbox_mod_about::{changelog_text, AppPaths};
 use asrbox_mod_backup::{load_backup_config, load_github_config};
-use asrbox_mod_webdav::{load_sync_config, load_webdav_store, SyncConfig};
+use asrbox_mod_webdav::{load_sync_config, load_webdav_store, FileSyncConfig};
 use asrbox_platform_api::{load_appearance_config, AppLanguage, AppearanceConfig, FontRenderer};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -186,7 +186,7 @@ fn apply_backup_state(
     ui: &SettingsWindow,
     ctx: &SettingsViewContext<'_>,
     lang: AppLanguage,
-    sync: &SyncConfig,
+    sync: &FileSyncConfig,
 ) {
     let bkp = load_backup_config(&ctx.paths.backup_cfg);
     let store = load_webdav_store(&ctx.paths.webdav_cfg);
@@ -239,7 +239,7 @@ fn apply_backup_state(
     ui.set_gh_status(SharedString::from(gh.last_status.as_str()));
 }
 
-fn apply_sync_state(ui: &SettingsWindow, sync: &SyncConfig, lang: AppLanguage) {
+fn apply_sync_state(ui: &SettingsWindow, sync: &FileSyncConfig, lang: AppLanguage) {
     ui.set_sync_interval_index(i32::from(sync.interval.index()));
     let sync_st = if sync.last_sync_status.is_empty() {
         sync.interval.label(lang).to_owned()
