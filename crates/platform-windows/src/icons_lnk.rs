@@ -5,7 +5,8 @@ use asrbox_platform_api::RgbaImage;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::System::Com::{
-    CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED, STGM_READ,
 };
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Shell::{
@@ -57,6 +58,83 @@ pub(crate) fn resolve_lnk_icon_info(lnk_path: &Path) -> Option<LnkIconInfo> {
             target_path,
         })
     }
+}
+
+/// Resolves a `.lnk` directly to its target `.exe` when the shortcut has no CLI arguments
+/// and no separate custom icon, so deleting the desktop `.lnk` cannot break the dock item.
+pub fn resolve_simple_lnk_exe(lnk_path: &Path) -> Option<PathBuf> {
+    if !has_ext(lnk_path, "lnk") || !lnk_path.is_file() {
+        return None;
+    }
+    let wide = to_wide(lnk_path);
+    // SAFETY: Balanced STA COM init for IShellLinkW; interfaces are RAII-released.
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+        let res = (|| -> Option<PathBuf> {
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let persist: IPersistFile = link.cast().ok()?;
+            persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+
+            let mut args_buf = [0u16; 520];
+            if link.GetArguments(&mut args_buf).is_ok() {
+                let end = args_buf.iter().position(|&c| c == 0).unwrap_or(args_buf.len());
+                if !String::from_utf16_lossy(&args_buf[..end]).trim().is_empty() {
+                    return None;
+                }
+            }
+
+            let mut target_buf = [0u16; 520];
+            link.GetPath(&mut target_buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+                .ok()?;
+            let target = extract_expanded_path(&target_buf)?;
+            if !has_ext(&target, "exe") || !target.is_file() {
+                return None;
+            }
+
+            let mut icon_buf = [0u16; 520];
+            let mut icon_index = 0i32;
+            if link
+                .GetIconLocation(&mut icon_buf, &mut icon_index as *mut i32)
+                .is_ok()
+            {
+                if let Some(icon_p) = extract_expanded_path(&icon_buf) {
+                    let same = icon_p
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&target.to_string_lossy());
+                    if !same || icon_index != 0 {
+                        return None;
+                    }
+                }
+            }
+            Some(target)
+        })();
+        if need_uninit {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
+pub(crate) fn resolve_url_icon_info(url_path: &Path) -> Option<(PathBuf, i32)> {
+    let text = std::fs::read_to_string(url_path).ok()?;
+    let mut icon_file: Option<PathBuf> = None;
+    let mut icon_index = 0i32;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("IconFile") && !val.is_empty() {
+                let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
+                icon_file = extract_expanded_path(&wide).or_else(|| Some(PathBuf::from(val)));
+            } else if key.eq_ignore_ascii_case("IconIndex") {
+                icon_index = val.parse::<i32>().unwrap_or(0);
+            }
+        }
+    }
+    icon_file.map(|p| (p, icon_index))
 }
 
 pub(crate) fn load_shgetfileinfo_icon(path: &Path, size_px: u32) -> Result<RgbaImage, String> {

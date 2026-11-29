@@ -9,7 +9,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::dock_icons::{is_folder_target, resolve_dock_target, DockIconCache};
 use crate::generated::ui::{DockWindow, SlintDockIconRow};
-use crate::win_os::{layer_to_idx, resolve_exe_name};
+use crate::win_os::layer_to_idx;
 
 fn compute_dock_size(cfg: &DockConfig) -> (u32, u32) {
     let icon = u32::from(cfg.icon_size_px.clamp(24, 128));
@@ -136,13 +136,64 @@ pub fn sync_dock_window(
     ui.set_items(ModelRc::from(Rc::new(VecModel::from(rows))));
 }
 
-fn edge_to_code(edge: DockEdge) -> u8 {
+pub fn edge_to_code(edge: DockEdge) -> u8 {
     match edge {
         DockEdge::Left => 0,
         DockEdge::Right => 1,
         DockEdge::Top => 2,
         DockEdge::Bottom => 3,
     }
+}
+
+pub fn compute_dock_item_anchor(
+    cfg: &DockConfig,
+    item_id: u64,
+    win_x: i32,
+    win_y: i32,
+    scale_factor: f64,
+) -> Option<PixelRect> {
+    let icon = u32::from(cfg.icon_size_px.clamp(24, 128));
+    let frame2 = u32::from(cfg.icon_frame_px.min(24)) * 2;
+    let pad = u32::from(cfg.padding_px.clamp(4, 48));
+    let gap = u32::from(cfg.item_spacing_px.min(48));
+    let lm = cfg.label_mode.to_index();
+    let tile_span = icon + frame2;
+    let (tile_w, tile_h) = match lm {
+        2 => (tile_span.max(58), tile_span + 18),
+        3 => (104, 30),
+        _ => (tile_span, tile_span),
+    };
+    let horiz = cfg.edge.is_horizontal();
+    let (dock_w, dock_h) = compute_dock_size(cfg);
+    let mut main_pos = pad + 2;
+    if !cfg.locked {
+        main_pos += 16 + gap;
+    }
+    for it in &cfg.items {
+        let len = if it.is_separator() {
+            10
+        } else if horiz {
+            tile_w
+        } else {
+            tile_h
+        };
+        if it.id == item_id && !it.is_separator() {
+            let sf = scale_factor.max(1.0);
+            let (lx, ly, lw, lh) = if horiz {
+                (main_pos, 0, tile_w, dock_h)
+            } else {
+                (0, main_pos, dock_w, tile_h)
+            };
+            return Some(PixelRect {
+                x: win_x + (f64::from(lx) * sf).round() as i32,
+                y: win_y + (f64::from(ly) * sf).round() as i32,
+                width: (f64::from(lw) * sf).round().max(16.0) as u32,
+                height: (f64::from(lh) * sf).round().max(16.0) as u32,
+            });
+        }
+        main_pos += len + gap;
+    }
+    None
 }
 
 pub fn build_dock_menu_state(
@@ -186,7 +237,9 @@ fn build_dock_icon_rows(
             let img = icons.get_or_load(it);
             let is_running = !it.is_separator()
                 && cfg.show_running_indicator
-                && resolve_exe_name(&resolved).is_some_and(|exe| running_exes.contains(&exe));
+                && icons
+                    .resolve_cached_exe_name(&resolved)
+                    .is_some_and(|exe| running_exes.contains(&exe));
             SlintDockIconRow {
                 id: it.id as i32,
                 label: SharedString::from(it.label.as_str()),

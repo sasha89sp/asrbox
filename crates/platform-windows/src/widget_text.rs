@@ -173,9 +173,9 @@ pub(crate) fn render_tooltip_frame(
     let single = lines.len() <= 1;
     let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(4);
     let inner_w = if single {
-        ((max_chars as u32) * 7 + 22).clamp(64, 300)
+        ((max_chars as u32) * 8 + 24).clamp(48, 340)
     } else {
-        ((max_chars as u32) * 7 + 24).clamp(140, 320)
+        ((max_chars as u32) * 8 + 24).clamp(140, 340)
     };
     let inner_h = if single {
         26

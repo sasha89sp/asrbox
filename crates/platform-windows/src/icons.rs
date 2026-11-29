@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::icons_lnk::{
     bgra_to_rgba, has_explorer_frame_box, has_ext, is_executable_ext, is_image_ext,
     load_shgetfileinfo_icon, recover_alpha_from_black_white, resolve_lnk_icon_info,
+    resolve_url_icon_info,
 };
 
 pub struct WindowsIconProvider;
@@ -78,6 +79,18 @@ fn load_auto_shell_icon(path: &Path, size: u32) -> Result<RgbaImage, String> {
     if has_ext(path, "lnk") {
         if let Some(res) = load_lnk_icon(path, size) {
             return Ok(res);
+        }
+    }
+    if has_ext(path, "url") {
+        if let Some((icon_path, icon_index)) = resolve_url_icon_info(path) {
+            if has_ext(&icon_path, "ico") || is_image_ext(&icon_path) {
+                if let Ok(img) = load_wic_image(&icon_path, size) {
+                    return Ok(img);
+                }
+            }
+            if let Ok(img) = load_exe_resource_icon(&icon_path, icon_index, size) {
+                return Ok(img);
+            }
         }
     }
     if has_ext(path, "ico") {

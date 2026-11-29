@@ -6,8 +6,8 @@ use asrbox_core::IsolationMode;
 use asrbox_mod_debug::LogLevel;
 use asrbox_mod_settings::{SettingsTab, WidgetSubTab};
 use asrbox_mod_widgets::{
-    CalendarWidget, SysMonitorWidget, WeatherWidget, CALENDAR_WIDGET_ID, SYS_WIDGET_ID,
-    WEATHER_WIDGET_ID,
+    load_notes_config, CalendarWidget, SysMonitorWidget, WeatherWidget, CALENDAR_WIDGET_ID,
+    SYS_WIDGET_ID, WEATHER_WIDGET_ID,
 };
 use asrbox_platform_api::{
     DockPlatform, FluentPalette, IconProvider, PixelPoint, PlatformEvent, ToolsPlatform,
@@ -289,6 +289,11 @@ impl<I: IconProvider> AppController<I> {
         }
         if !self.modules_cfg.widgets_enabled {
             self.slint_ui.close_notes();
+        } else if !self.safe_mode
+            && !self.slint_ui.is_notes_open()
+            && load_notes_config(&self.paths.notes_cfg).is_ok_and(|c| c.visible)
+        {
+            let _ = self.slint_ui.open_notes();
         }
     }
 }

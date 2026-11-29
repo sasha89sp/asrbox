@@ -7,6 +7,7 @@ use asrbox_mod_debug::LogLevel;
 use asrbox_mod_dock::{load_docks_from_file, save_docks_to_file, DockConfig, DockItem};
 use asrbox_mod_settings::SettingsAction;
 use asrbox_platform_api::{DockPlatform, IconProvider, ToolsPlatform, WidgetPlatform};
+use asrbox_platform_windows::resolve_simple_lnk_exe;
 
 use crate::dock_shortcuts::{localize_shortcut_path, shortcuts_dir_for_config};
 use crate::slint_dispatch_tabs::idx_to_layer;
@@ -118,7 +119,8 @@ impl<I: IconProvider> AppController<I> {
         if let Some(c) = cfgs.iter_mut().find(|d| d.id == id) {
             for p in picked {
                 let orig_label = asrbox_mod_dock::default_label_for_path(&p);
-                let target = localize_shortcut_path(&p, &sc_dir);
+                let target = resolve_simple_lnk_exe(&p)
+                    .unwrap_or_else(|| localize_shortcut_path(&p, &sc_dir));
                 let nid = c.next_item_id();
                 if let Ok(mut item) = DockItem::from_dropped_path(nid, target) {
                     item.label = orig_label;

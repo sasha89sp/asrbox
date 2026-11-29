@@ -7,6 +7,8 @@ mod dock_menu;
 #[cfg(windows)]
 mod dock_proc;
 #[cfg(windows)]
+mod dock_tooltip;
+#[cfg(windows)]
 mod dock_win;
 #[cfg(windows)]
 mod dwrite_text;
@@ -98,7 +100,11 @@ mod widget_win;
 mod window;
 
 #[cfg(windows)]
+pub use dock_tooltip::{hide_dock_tooltip, show_dock_tooltip};
+#[cfg(windows)]
 pub use icons::WindowsIconProvider;
+#[cfg(windows)]
+pub use icons_lnk::resolve_simple_lnk_exe;
 #[cfg(windows)]
 pub use job::{is_process_alive, JobObject};
 #[cfg(windows)]

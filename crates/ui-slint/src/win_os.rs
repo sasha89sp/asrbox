@@ -267,3 +267,40 @@ pub fn show_native_fluent_menu(
 ) -> Result<Option<u32>, String> {
     Ok(None)
 }
+
+#[cfg(windows)]
+pub fn show_dock_tooltip(
+    text: &str,
+    anchor: PixelRect,
+    edge_code: u8,
+    appearance: AppearanceConfig,
+) {
+    asrbox_platform_windows::show_dock_tooltip(text, anchor, edge_code, appearance);
+}
+
+#[cfg(not(windows))]
+pub fn show_dock_tooltip(
+    _text: &str,
+    _anchor: PixelRect,
+    _edge_code: u8,
+    _appearance: AppearanceConfig,
+) {
+}
+
+#[cfg(windows)]
+pub fn hide_dock_tooltip() {
+    asrbox_platform_windows::hide_dock_tooltip();
+}
+
+#[cfg(not(windows))]
+pub fn hide_dock_tooltip() {}
+
+#[cfg(windows)]
+pub fn resolve_simple_lnk_exe(path: &Path) -> Option<PathBuf> {
+    asrbox_platform_windows::resolve_simple_lnk_exe(path)
+}
+
+#[cfg(not(windows))]
+pub fn resolve_simple_lnk_exe(_path: &Path) -> Option<PathBuf> {
+    None
+}

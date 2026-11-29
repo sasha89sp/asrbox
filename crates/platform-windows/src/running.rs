@@ -1,11 +1,15 @@
 use std::collections::HashSet;
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use windows::core::{Interface, BOOL, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED, STGM_READ,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
@@ -13,12 +17,16 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowLongW,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-    ShowWindow, ASFW_ANY, GWL_EXSTYLE, SW_RESTORE, SW_SHOW, WS_EX_TOOLWINDOW,
+    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, ASFW_ANY,
+    GWL_EXSTYLE, GWL_STYLE, SW_RESTORE, SW_SHOW, WINDOW_LONG_PTR_INDEX, WS_CAPTION,
+    WS_EX_TOOLWINDOW, WS_MINIMIZEBOX, WS_THICKFRAME,
 };
 
 use crate::shell::{encode_wide_str, launch_path};
+
+const GWLP_OWNER_INDEX: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(-8);
 
 pub(crate) fn resolve_target_exe_name(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
@@ -40,7 +48,8 @@ pub(crate) fn resolve_target_exe_name(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn query_running_exe_names() -> HashSet<String> {
-    let mut names = HashSet::new();
+    let mut names = query_process_exe_names();
+    names.remove("explorer.exe");
     let ptr = &mut names as *mut HashSet<String> as isize;
     // SAFETY: EnumWindows invokes callback synchronously while `names` is alive on the stack.
     unsafe {
@@ -56,14 +65,83 @@ pub(crate) fn activate_or_launch_target(path: &Path, focus_running: bool) -> Res
                 focus_existing_window(hwnd);
                 return Ok(true);
             }
+            if !exe.eq_ignore_ascii_case("explorer.exe") {
+                if let Some(hwnd) = find_hidden_tray_window_by_exe(&exe) {
+                    focus_existing_window(hwnd);
+                    // SAFETY: Checking whether the awakened hidden window became visible.
+                    if unsafe { IsWindowVisible(hwnd).as_bool() } {
+                        return Ok(true);
+                    }
+                }
+            }
         }
     }
     launch_path(path)?;
     Ok(false)
 }
 
+fn query_process_exe_names() -> HashSet<String> {
+    let mut names = HashSet::new();
+    // SAFETY: ToolHelp snapshot is closed before returning; dwSize is initialized.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return names;
+        };
+        let mut pe = PROCESSENTRY32W {
+            dwSize: u32::try_from(mem::size_of::<PROCESSENTRY32W>()).unwrap_or(0),
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                if pe.th32ProcessID > 0 {
+                    let exe = utf16_z_to_lower(&pe.szExeFile);
+                    if !exe.is_empty() {
+                        names.insert(exe);
+                    }
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    names
+}
+
+fn find_pids_by_exe(target_exe: &str) -> HashSet<u32> {
+    let mut pids = HashSet::new();
+    // SAFETY: ToolHelp snapshot is closed before returning; dwSize is initialized.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut pe = PROCESSENTRY32W {
+            dwSize: u32::try_from(mem::size_of::<PROCESSENTRY32W>()).unwrap_or(0),
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                if pe.th32ProcessID > 0 && utf16_z_to_lower(&pe.szExeFile) == target_exe {
+                    pids.insert(pe.th32ProcessID);
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    pids
+}
+
+fn utf16_z_to_lower(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase()
+}
+
 fn focus_existing_window(hwnd: HWND) {
-    // SAFETY: Restoring and bringing an existing application window to foreground from a WS_EX_NOACTIVATE dock.
+    // SAFETY: Restoring and focusing an existing app window from a WS_EX_NOACTIVATE dock.
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         if IsIconic(hwnd).as_bool() {
@@ -120,6 +198,30 @@ fn find_window_by_exe(target_exe: &str) -> Option<HWND> {
     ctx.found
 }
 
+struct HiddenTrayCtx {
+    pids: HashSet<u32>,
+    best_hwnd: Option<HWND>,
+    best_area: i64,
+}
+
+fn find_hidden_tray_window_by_exe(target_exe: &str) -> Option<HWND> {
+    let pids = find_pids_by_exe(target_exe);
+    if pids.is_empty() {
+        return None;
+    }
+    let mut ctx = HiddenTrayCtx {
+        pids,
+        best_hwnd: None,
+        best_area: 0,
+    };
+    let ptr = &mut ctx as *mut HiddenTrayCtx as isize;
+    // SAFETY: EnumWindows executes synchronously while `ctx` stays pinned on the stack.
+    unsafe {
+        let _ = EnumWindows(Some(find_hidden_tray_cb), LPARAM(ptr));
+    }
+    ctx.best_hwnd
+}
+
 unsafe extern "system" fn collect_running_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if !is_app_window(hwnd) {
         return BOOL(1);
@@ -141,6 +243,45 @@ unsafe extern "system" fn find_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             ctx.found = Some(hwnd);
             return BOOL(0);
         }
+    }
+    BOOL(1)
+}
+
+unsafe extern "system" fn find_hidden_tray_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam.0 as *mut HiddenTrayCtx);
+    let mut pid = 0u32;
+    let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 || !ctx.pids.contains(&pid) {
+        return BOOL(1);
+    }
+    if IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    if GetWindowLongPtrW(hwnd, GWLP_OWNER_INDEX) != 0 {
+        return BOOL(1);
+    }
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if (ex & WS_EX_TOOLWINDOW.0) != 0 {
+        return BOOL(1);
+    }
+    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+    let main_mask = WS_CAPTION.0 | WS_THICKFRAME.0 | WS_MINIMIZEBOX.0;
+    if (style & main_mask) == 0 || GetWindowTextLengthW(hwnd) <= 0 {
+        return BOOL(1);
+    }
+    let mut rc = RECT::default();
+    if GetWindowRect(hwnd, &mut rc).is_err() {
+        return BOOL(1);
+    }
+    let w = i64::from(rc.right - rc.left);
+    let h = i64::from(rc.bottom - rc.top);
+    if w < 120 || h < 80 {
+        return BOOL(1);
+    }
+    let area = w * h;
+    if area > ctx.best_area {
+        ctx.best_area = area;
+        ctx.best_hwnd = Some(hwnd);
     }
     BOOL(1)
 }

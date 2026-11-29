@@ -5,11 +5,12 @@ use asrbox_mod_dock::{icon_request_for_item, DockItem, IconSource};
 use asrbox_platform_api::IconRequest;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::win_os::{emit_worker_log, load_shell_icon};
+use crate::win_os::{emit_worker_log, load_shell_icon, resolve_exe_name};
 
 pub struct DockIconCache {
     base_dir: PathBuf,
     icons: HashMap<String, Image>,
+    exe_names: HashMap<PathBuf, Option<String>>,
     logged_failures: HashSet<String>,
 }
 
@@ -18,6 +19,7 @@ impl DockIconCache {
         Self {
             base_dir,
             icons: HashMap::new(),
+            exe_names: HashMap::new(),
             logged_failures: HashSet::new(),
         }
     }
@@ -30,6 +32,16 @@ impl DockIconCache {
         let prefix = format!("{}|", item.id);
         self.icons.retain(|k, _| !k.starts_with(&prefix));
         self.logged_failures.retain(|k| !k.starts_with(&prefix));
+        self.exe_names.remove(&item.target);
+    }
+
+    pub fn resolve_cached_exe_name(&mut self, resolved_path: &Path) -> Option<String> {
+        if let Some(cached) = self.exe_names.get(resolved_path) {
+            return cached.clone();
+        }
+        let exe = resolve_exe_name(resolved_path);
+        self.exe_names.insert(resolved_path.to_path_buf(), exe.clone());
+        exe
     }
 
     pub fn get_or_load(&mut self, item: &DockItem) -> Option<Image> {

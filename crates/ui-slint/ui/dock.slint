@@ -108,8 +108,10 @@ component DockTile inherits Rectangle {
         }
         pointer-event(ev) => {
             if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                root.unhovered();
                 root.right-clicked(root.item.id, root.item.is-separator);
             } else if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                root.unhovered();
                 if (root.launch-anim) {
                     root.bouncing = true;
                 }
@@ -118,6 +120,7 @@ component DockTile inherits Rectangle {
                 root.launched(root.item.id);
             } else if (ev.kind == PointerEventKind.cancel) {
                 root.bouncing = false;
+                root.unhovered();
             }
         }
     }
@@ -230,8 +233,8 @@ export component DockWindow inherits Window {
     callback launch-item(int);
     callback open-settings();
     callback open-context-menu(int, bool);
+    callback hover-item(int, string);
 
-    private property <string> hover-tip: "";
     private property <bool> show-frame: root.icon-frame-px > 0px;
     private property <length> tile-span: root.icon-size + root.icon-frame-px * 2;
     private property <length> tile-w: root.label-mode == 3
@@ -337,8 +340,8 @@ export component DockWindow inherits Window {
                     show-running-dot: root.show-running-dot;
                     launch-anim: root.launch-anim;
                     launched(id) => { root.launch-item(id); }
-                    hovered(lbl) => { root.hover-tip = lbl; }
-                    unhovered => { root.hover-tip = ""; }
+                    hovered(lbl) => { root.hover-item(it.id, lbl); }
+                    unhovered => { root.hover-item(-1, ""); }
                     right-clicked(id, sep) => { root.open-context-menu(id, sep); }
                 }
             }
@@ -443,8 +446,8 @@ export component DockWindow inherits Window {
                     show-running-dot: root.show-running-dot;
                     launch-anim: root.launch-anim;
                     launched(id) => { root.launch-item(id); }
-                    hovered(lbl) => { root.hover-tip = lbl; }
-                    unhovered => { root.hover-tip = ""; }
+                    hovered(lbl) => { root.hover-item(it.id, lbl); }
+                    unhovered => { root.hover-item(-1, ""); }
                     right-clicked(id, sep) => { root.open-context-menu(id, sep); }
                 }
             }
@@ -479,31 +482,6 @@ export component DockWindow inherits Window {
                             root.open-context-menu(-1, false);
                         }
                     }
-                }
-            }
-        }
-
-        // Glass Hover Tooltip overlay (active ONLY in HoverTooltip=1 mode)
-        if (root.label-mode == 1 && root.hover-tip != "") : Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 3px;
-            height: 19px;
-            max-width: parent.width - 16px;
-            border-radius: 5px;
-            background: Theme.popup-bg;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                Text {
-                    text: root.hover-tip;
-                    color: Theme.text-primary;
-                    font-size: 10.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
                 }
             }
         }

@@ -3,29 +3,28 @@ updated: 2026-11-29
 spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, DK-018, DK-019, ST-001, WG-022]
 atlas_updated: true
 last_session:
-  goal: "Исправить 6 замечаний владельца: позиции и режимы подписей доков, портативную локализацию ярлыков, ускорение холодного старта Настроек (Вариант А), перенос Диагностики и Истории версий в Общие настройки и ускорение запуска утилит Системного монитора"
+  goal: "Исправить стартовый каскад доков, внешний Fluent-тултип (Вариант А), прямой резолв .lnk->.exe и иконки .url, статус и быстрое пробуждение программ из панели задач и трея, а также восстановление Заметок при повторном включении виджетов"
   done:
-    - "crates/platform-windows/src/shell.rs: добавлена STA COM-инициализация в shell_exec (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) и прямой быстрый запуск taskmgr/perfmon/control.exe ncpa.cpl через Command::new с фолбэком на ShellExecuteW"
-    - "crates/platform-windows/src/{slint_host.rs,lib.rs} + crates/ui-slint/src/{win_os.rs,vibrancy.rs,dock_view.rs,dock_runner.rs}: добавлен virtual_screen_rect, атомарный set_window_bounds, порядок hide_from_taskbar -> bounds и защита drag_active_until от перезаписи free_pos при старте"
-    - "crates/ui-slint/{ui/dock.slint,src/dock_view.rs}: режимы DockLabelMode строго выровнены (0=IconsOnly, 1=HoverTooltip без постоянной подписи, 2=IconAndLabel, 3=LabelsOnly)"
-    - "crates/mod-dock/src/{shortcuts.rs,lib.rs} + crates/app/src/{dock_shortcuts.rs,slint_dispatch_dock.rs} + crates/ui-slint/src/dock_runner.rs: общая портативная локализация .lnk/.url в data/shortcuts/ подключена в Slint-воркере дока при drop/старте/перезагрузке и очистке"
-    - "crates/ui-slint/ui/{settings.slint,settings_general.slint,settings_tools.slint} + crates/ui-slint/src/{settings_state.rs,settings_bridge.rs} + crates/app/src/{settings_general.rs,slint_dispatch.rs,slint_ui.rs}: возвращены 4 пункта в сайдбаре, Диагностика (без дубля модулей) и История версий встроены в «Диагностика и О программе» (3-позиционный переключатель + переход и скролл из трея), ускорен холодный старт Настроек (ранний spawn, ленивый CHANGELOG, синхронизация только активной вкладки)"
-    - "Обновлены crates/mod-dock/MAP.md, crates/ui-slint/MAP.md, crates/app/MAP.md, CHANGELOG.md и HANDOFF.yaml"
+    - "crates/ui-slint/src/dock_runner.rs: sync_all_docks перенесён внутрь event-loop через Timer::single_shot(1ms), reapply_live_dock_bounds (80/260 мс) повторно применяет слой/прозрачность/skip_taskbar/bounds — устранён каскадный старт доков"
+    - "crates/platform-windows/src/{dock_tooltip.rs,widget_text.rs,lib.rs} + crates/ui-slint/{ui/dock.slint,src/{win_os.rs,dock_view.rs,dock_runner.rs}}: внутриоконный широкий тултип заменён на внешний клик-сквозь Win32 Fluent-тултип рядом с иконкой"
+    - "crates/platform-windows/src/{icons_lnk.rs,icons.rs,lib.rs} + crates/ui-slint/src/{win_os.rs,dock_runner.rs} + crates/app/src/slint_dispatch_dock.rs: resolve_simple_lnk_exe сохраняет прямой путь к .exe (с исходным именем), сложные .lnk/.url остаются в data/shortcuts/, добавлен разбор IconFile/IconIndex для .url"
+    - "crates/platform-windows/src/running.rs + crates/ui-slint/src/{dock_icons.rs,dock_view.rs,dock_runner.rs}: индикатор запущенных приложений через TH32CS_SNAPPROCESS (трей + панель задач, explorer.exe только по окнам), кэш имён .exe, 3-ступенчатое пробуждение (вкл. скрытые трей-окна), асинхронный запуск в thread::spawn + обновление точки через 400 мс"
+    - "crates/app/src/inproc_widgets.rs: добавлено автоматическое восстановление окна Заметок при повторном включении модуля Виджетов (если notes.cfg visible = true)"
+    - "Обновлены crates/platform-windows/MAP.md, crates/ui-slint/MAP.md, CHANGELOG.md и HANDOFF.yaml"
   not_done:
-    - "Прогон GitHub Actions (.github/workflows/ci.yml) на windows-latest и живая проверка всех 6 исправлений на Windows 11"
+    - "Прогон GitHub Actions (.github/workflows/ci.yml) на windows-latest и живая проверка на Windows 11"
   verified:
     ci_build: false
     tests: false
     manual_run: false
 open_bugs: [BUG-003, BUG-004, BUG-005, BUG-006, BUG-007, BUG-008, BUG-009, BUG-010, BUG-011, BUG-012, BUG-013]
-next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, xtask atlas-check, тесты, размер .exe < 25 МБ и --selftest, затем проверить все 6 пунктов на Windows 11"
+next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, xtask atlas-check, тесты, размер .exe < 25 МБ и --selftest, затем проверить все 5 исправлений на Windows 11"
 touched_files:
-  - CHANGELOG.md, HANDOFF.yaml, crates/mod-dock/MAP.md, crates/ui-slint/MAP.md, crates/app/MAP.md
-  - crates/platform-windows/src/{shell.rs, slint_host.rs, lib.rs}
-  - crates/mod-dock/src/{shortcuts.rs, lib.rs}
-  - crates/app/src/{dock_shortcuts.rs, settings_general.rs, slint_dispatch.rs, slint_dispatch_dock.rs, slint_ui.rs}
-  - crates/ui-slint/src/{win_os.rs, vibrancy.rs, dock_view.rs, dock_runner.rs, settings_state.rs, settings_bridge.rs}
-  - crates/ui-slint/ui/{dock.slint, settings.slint, settings_general.slint, settings_tools.slint}
+  - CHANGELOG.md, HANDOFF.yaml, crates/platform-windows/MAP.md, crates/ui-slint/MAP.md
+  - crates/platform-windows/src/{dock_tooltip.rs, widget_text.rs, icons_lnk.rs, icons.rs, running.rs, lib.rs}
+  - crates/ui-slint/src/{win_os.rs, dock_icons.rs, dock_view.rs, dock_runner.rs}
+  - crates/ui-slint/ui/dock.slint
+  - crates/app/src/{slint_dispatch_dock.rs, inproc_widgets.rs}
 warnings:
   - "Сборка и тесты не запускались локально (отсутствует cargo); требуется прогон GitHub Actions windows-latest и живая проверка на Windows 11"
 ideas:

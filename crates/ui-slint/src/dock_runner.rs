@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use asrbox_mod_about::AppPaths;
 use asrbox_mod_dock::{
     cleanup_unused_shortcuts, default_label_for_path, load_docks_from_file,
     localize_existing_docks, localize_shortcut_path, save_docks_to_file, shortcuts_dir_for_config,
-    DockConfig, DockId, DockItem,
+    DockConfig, DockId, DockItem, DockLabelMode,
 };
 use asrbox_platform_api::{
     load_appearance_config, load_menu_config, AppearanceConfig, DockMenuAction, DockMenuVisibility,
@@ -20,8 +20,9 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::dock_icons::{is_folder_target, resolve_dock_target, DockIconCache};
 use crate::dock_view::{
-    add_dock_config, apply_native_dock_action, build_dock_menu_state, compute_dock_rect,
-    remove_dock_config, set_custom_icon_config, sync_dock_window, toggle_dock_config,
+    add_dock_config, apply_native_dock_action, build_dock_menu_state, compute_dock_item_anchor,
+    compute_dock_rect, edge_to_code, remove_dock_config, set_custom_icon_config, sync_dock_window,
+    toggle_dock_config,
 };
 use crate::generated::ui::DockWindow;
 use crate::settings_state::apply_theme_to_window;
@@ -33,8 +34,9 @@ use crate::vibrancy::{
 };
 use crate::win_os::{
     activate_or_launch, emit_config_changed, emit_open_settings, emit_worker_log, emit_worker_msg,
-    is_parent_alive, open_item_location, open_text_file, pick_icon_file, primary_work_area,
-    running_exe_names, show_dock_native_menu, show_folder_native_popup, virtual_screen_rect,
+    hide_dock_tooltip, is_parent_alive, open_item_location, open_text_file, pick_icon_file,
+    primary_work_area, resolve_simple_lnk_exe, running_exe_names, show_dock_native_menu,
+    show_dock_tooltip, show_folder_native_popup, virtual_screen_rect,
 };
 
 struct DockHostState {
@@ -83,8 +85,9 @@ pub fn run_dock_host(
         configs.push(DockConfig::new(1, "Док 1"));
     }
     let sc_dir = shortcuts_dir_for_config(&paths.docks_cfg);
-    if localize_existing_docks(&mut configs, &sc_dir) {
+    if localize_docks_smart(&mut configs, &sc_dir) {
         let _ = save_docks_to_file(&paths.docks_cfg, &configs, app_version);
+        cleanup_unused_shortcuts(&configs, &sc_dir);
     }
     let base_dir = paths
         .data_dir
@@ -104,7 +107,8 @@ pub fn run_dock_host(
         drag_active_until: HashMap::new(),
     };
     DOCK_HOST.with(|slot| *slot.borrow_mut() = Some(state));
-    sync_all_docks();
+    // Create docks inside the running event loop so winit HWNDs exist immediately.
+    Timer::single_shot(Duration::from_millis(1), sync_all_docks);
     emit_worker_log("INFO", "dock", "Slint-воркер док-панелей запущен");
     spawn_stdin_listener();
     let poll = Timer::default();
@@ -145,10 +149,11 @@ fn reload_docks_from_disk() {
             if let Ok(mut fresh) = load_docks_from_file(&s.paths.docks_cfg) {
                 if !fresh.is_empty() {
                     let sc_dir = s.shortcuts_dir();
-                    let migrated = localize_existing_docks(&mut fresh, &sc_dir);
+                    let migrated = localize_docks_smart(&mut fresh, &sc_dir);
                     s.configs = fresh;
                     if migrated {
                         s.persist();
+                        cleanup_unused_shortcuts(&s.configs, &sc_dir);
                     }
                 }
             }
@@ -180,6 +185,7 @@ fn handle_supervisor_cmd(cmd: SupervisorCmd) {
 }
 
 fn shutdown_dock_host() {
+    hide_dock_tooltip();
     DOCK_HOST.with(|slot| {
         if let Some(s) = slot.borrow_mut().take() {
             s.persist();
@@ -206,6 +212,7 @@ fn sync_all_docks() {
         s.windows.retain(|id, win| {
             let keep = active_ids.contains(id);
             if !keep {
+                hide_dock_tooltip();
                 set_window_visible(win.window(), false);
             }
             keep
@@ -263,7 +270,7 @@ fn sync_single_dock(
             },
         );
         let dock_id = cfg.id;
-        for delay_ms in [60u64, 250u64] {
+        for delay_ms in [80u64, 260u64] {
             let weak = win.as_weak();
             Timer::single_shot(Duration::from_millis(delay_ms), move || {
                 reapply_live_dock_bounds(dock_id, &weak);
@@ -295,6 +302,8 @@ fn reapply_live_dock_bounds(dock_id: DockId, weak: &slint::Weak<DockWindow>) {
     let vr = virtual_screen_rect();
     let sf = winit_scale_factor(u.window());
     let (nx, ny, nw, nh) = compute_dock_rect(&cfg, wa, vr, sf);
+    set_window_layer(u.window(), cfg.layer);
+    apply_window_opacity(u.window(), cfg.opacity_percent);
     enforce_skip_taskbar(u.window());
     set_window_bounds(u.window(), nx, ny, nw, nh);
 }
@@ -302,6 +311,7 @@ fn reapply_live_dock_bounds(dock_id: DockId, weak: &slint::Weak<DockWindow>) {
 fn wire_dock_window(win: &DockWindow, dock_id: DockId) {
     let w = win.as_weak();
     win.on_drag_window(move || {
+        hide_dock_tooltip();
         let Some(u) = w.upgrade() else {
             return;
         };
@@ -314,6 +324,7 @@ fn wire_dock_window(win: &DockWindow, dock_id: DockId) {
     });
     win.on_open_settings(|| emit_open_settings("dock"));
     win.on_launch_item(move |item_id| handle_launch_item(dock_id, item_id as u64));
+    win.on_hover_item(move |item_id, label| handle_dock_hover(dock_id, item_id, label.as_str()));
     win.on_open_context_menu(move |item_id, is_sep| {
         handle_dock_context_menu(dock_id, item_id, is_sep);
     });
@@ -322,6 +333,31 @@ fn wire_dock_window(win: &DockWindow, dock_id: DockId) {
         move |x, y| handle_dock_moved(dock_id, x, y),
         move |path| handle_file_dropped(dock_id, path),
     );
+}
+
+fn handle_dock_hover(dock_id: DockId, item_id: i32, label: &str) {
+    if item_id < 0 || label.trim().is_empty() {
+        hide_dock_tooltip();
+        return;
+    }
+    let tip = DOCK_HOST.with(|slot| {
+        let g = slot.borrow();
+        let s = g.as_ref()?;
+        let cfg = s.configs.iter().find(|c| c.id == dock_id)?;
+        if cfg.label_mode != DockLabelMode::HoverTooltip {
+            return None;
+        }
+        let win = s.windows.get(&dock_id)?;
+        let (wx, wy) = window_outer_pos(win.window())?;
+        let sf = winit_scale_factor(win.window());
+        let anchor = compute_dock_item_anchor(cfg, item_id as u64, wx, wy, sf)?;
+        Some((anchor, edge_to_code(cfg.edge), s.appearance))
+    });
+    if let Some((anchor, edge_code, appearance)) = tip {
+        show_dock_tooltip(label, anchor, edge_code, appearance);
+    } else {
+        hide_dock_tooltip();
+    }
 }
 
 fn set_drag_active(dock_id: DockId, ttl: Duration) {
@@ -385,6 +421,29 @@ fn mutate_docks(f: impl FnOnce(&mut DockHostState) -> bool) {
     }
 }
 
+fn localize_dock_path(path: &Path, sc_dir: &Path) -> PathBuf {
+    resolve_simple_lnk_exe(path).unwrap_or_else(|| localize_shortcut_path(path, sc_dir))
+}
+
+fn localize_docks_smart(configs: &mut [DockConfig], sc_dir: &Path) -> bool {
+    let mut changed = false;
+    for cfg in configs.iter_mut() {
+        for item in &mut cfg.items {
+            if item.is_separator() || item.target.as_os_str().is_empty() {
+                continue;
+            }
+            if let Some(exe) = resolve_simple_lnk_exe(&item.target) {
+                if item.label.trim().is_empty() {
+                    item.label = default_label_for_path(&item.target);
+                }
+                item.target = exe;
+                changed = true;
+            }
+        }
+    }
+    localize_existing_docks(configs, sc_dir) || changed
+}
+
 fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
     mutate_docks(|s| {
         let sc_dir = s.shortcuts_dir();
@@ -400,7 +459,7 @@ fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
             return false;
         }
         let orig_label = default_label_for_path(&path);
-        let target = localize_shortcut_path(&path, &sc_dir);
+        let target = localize_dock_path(&path, &sc_dir);
         let next_id = cfg.next_item_id();
         DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
             item.label = orig_label;
@@ -410,7 +469,19 @@ fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
     });
 }
 
+fn spawn_dock_launch(path: PathBuf, focus: bool) {
+    thread::spawn(move || {
+        if let Err(err) = activate_or_launch(&path, focus) {
+            emit_worker_log("ERROR", "dock", format!("Запуск {}: {err}", path.display()));
+        }
+        let _ = slint::invoke_from_event_loop(|| {
+            Timer::single_shot(Duration::from_millis(400), refresh_running_dots);
+        });
+    });
+}
+
 fn handle_launch_item(dock_id: DockId, item_id: u64) {
+    hide_dock_tooltip();
     let info = DOCK_HOST.with(|slot| {
         let g = slot.borrow();
         let s = g.as_ref()?;
@@ -427,22 +498,15 @@ fn handle_launch_item(dock_id: DockId, item_id: u64) {
     };
     if is_folder_target(&path) {
         if let Ok(Some(chosen)) = show_folder_native_popup(&path, appearance) {
-            if let Err(err) = activate_or_launch(&chosen, focus) {
-                emit_worker_log(
-                    "ERROR",
-                    "dock",
-                    format!("Запуск {}: {err}", chosen.display()),
-                );
-            }
+            spawn_dock_launch(chosen, focus);
         }
         return;
     }
-    if let Err(err) = activate_or_launch(&path, focus) {
-        emit_worker_log("ERROR", "dock", format!("Запуск {}: {err}", path.display()));
-    }
+    spawn_dock_launch(path, focus);
 }
 
 fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
+    hide_dock_tooltip();
     let hovered = (item_id >= 0).then_some(item_id as u64);
     let ctx = DOCK_HOST.with(|slot| {
         let g = slot.borrow();

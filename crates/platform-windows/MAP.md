@@ -3,7 +3,7 @@
 Единственный крейт workspace с `unsafe` (каждый блок снабжён комментарием `// SAFETY:`). Реализует контракты `crates/platform-api` через `windows` (`0.61`).
 
 ## Файлы
-- `src/lib.rs` — экспорт `WindowsDockHost`, `WindowsIconProvider`, `SingleInstanceGuard`, `JobObject`, `SysTelemetryCollector`, `winhttp_fetch`, `cred_load`, `pick_icon_file`, `activate_or_launch_target`, `query_running_exe_names`, `resolve_target_exe_name`, `launch_system_tool`, `open_item_location`, `open_in_notepad`, `open_url_str`, `query_local_time`, `primary_work_area`, `apply_dwm_frameless_style`, `set_window_opacity_alpha`, `force_redraw_hwnd`, а также хелперов `slint_host`.
+- `src/lib.rs` — экспорт `WindowsDockHost`, `WindowsIconProvider`, `SingleInstanceGuard`, `JobObject`, `SysTelemetryCollector`, `winhttp_fetch`, `cred_load`, `pick_icon_file`, `activate_or_launch_target`, `query_running_exe_names`, `resolve_target_exe_name`, `resolve_simple_lnk_exe`, `show_dock_tooltip`, `hide_dock_tooltip`, `launch_system_tool`, `open_item_location`, `open_in_notepad`, `open_url_str`, `query_local_time`, `primary_work_area`, `apply_dwm_frameless_style`, `set_window_opacity_alpha`, `force_redraw_hwnd`, а также хелперов `slint_host`.
 - `src/slint_host.rs` — Win32-интеграция для Slint-окон: `apply_window_app_icon`, `set_window_skip_taskbar` (`WS_EX_TOOLWINDOW`/`WS_EX_APPWINDOW`/скрытый владелец + COM `ITaskbarList::DeleteTab`), `move_window_phys`, `set_window_bounds_phys`, `cursor_screen_pos`, а также необрезаемые нативные попапы `show_dock_native_menu`, `show_folder_native_popup` и `show_native_fluent_menu`.
 - `src/app_icon.rs` — DPI-aware загрузка встроенной многоразмерной иконки PE (`LoadImageW` + `RT_GROUP_ICON #1`) с bottom-up фолбэком `CreateIconIndirect`, кэшем и `WM_SETICON`.
 - `src/autostart.rs` — автозагрузка Windows (`HKCU\...\Run\asrbox`) и Windows Credential Manager (`CredWriteW`/`CredReadW`/`CredDeleteW`).
@@ -22,7 +22,8 @@
 - `src/dock_win.rs` — реализация `DockPlatform` для `WindowsDockHost` (окна доков, слои, рендер, Fluent-меню, тема, запуск/фокус).
 - `src/dock_proc.rs` — оконная процедура док-панели (`dock_wnd_proc`), удержание слоя `Wallpaper`, захват ЛКМ, ПКМ, анимация и `WM_DROPFILES`.
 - `src/dock_menu.rs` — Fluent ПКМ-меню док-панели (открытие расположения файла/папки ярлыка, быстрые действия + подменю положения, слоя, имён, прозрачности и поведения).
-- `src/running.rs` — определение запущенных приложений (`EnumWindows` + `QueryFullProcessImageNameW`), резолв `.lnk` (`IShellLinkW`) и усиленная активация открытого/свёрнутого окна (`AllowSetForegroundWindow`/`SW_RESTORE`/`AttachThreadInput`).
+- `src/dock_tooltip.rs` — внешний клик-сквозь слоистый Win32 Fluent-тултип (`AsrboxDockTooltipWindow`) над/под/рядом с иконкой док-панели (`show_dock_tooltip`/`hide_dock_tooltip`).
+- `src/running.rs` — определение запущенных приложений (свёрнутых в панель задач и в трей через `CreateToolhelp32Snapshot` + `EnumWindows` для `explorer.exe`), резолв `.lnk` (`IShellLinkW`) и 3-ступенчатое пробуждение окна (видимое/свёрнутое, скрытое трей-окно по PID, запуск).
 - `src/job.rs` — Win32 `JobObject` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`) для изоляции дочерних процессов модулей без закрытия запущенных из дока программ.
 - `src/settings_proc.rs` — изменяемое Fluent-окно настроек (`AsrboxSettingsWindow`, защита `try_borrow`, 9 слотов `EDIT` с `EN_CHANGE`, DWM Mica backdrop, таймер анимации темы).
 - `src/settings_helpers.rs` — вспомогательные функции окна настроек: `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_SYSTEMBACKDROP_TYPE`, `settings_client_to_screen`, позиционирование/стилизация полей `EDIT` и GDI-вывод кадра.
@@ -44,8 +45,8 @@
 - `src/sys_net.rs` — телеметрия сети (IPv4, VPN, трафик `GetIfTable2`, ICMP-пинг шлюза и `1.1.1.1` с джиттером и потерями).
 - `src/http.rs` — синхронный `fetch_blocking` (для Slint-воркеров) и фоновый WinHTTP GET-клиент с `WM_HTTP_DONE`.
 - `src/github_http.rs` — фоновый WinHTTP загрузчик исходного кода GitHub (`zipball`, потоковая запись, `WM_GITHUB_DONE`).
-- `src/icons.rs` — извлечение иконок (`IShellItemImageFactory`, WIC, `PrivateExtractIconsW`/`ExtractIconExW`, восстановление альфы legacy `HICON`).
-- `src/icons_lnk.rs` — разрешение `.lnk` (`IShellLinkW::GetIconLocation`/`GetPath`, `ExpandEnvironmentStringsW`), `SHGetFileInfoW` (включая фолбэк `SHGFI_USEFILEATTRIBUTES` для офлайн/отсутствующих путей) и `has_explorer_frame_box`.
+- `src/icons.rs` — извлечение иконок (`IShellItemImageFactory`, WIC, `.url` `IconFile`/`IconIndex`, `PrivateExtractIconsW`/`ExtractIconExW`, восстановление альфы legacy `HICON`).
+- `src/icons_lnk.rs` — разрешение `.lnk` (`IShellLinkW`, `resolve_simple_lnk_exe` напрямую в `.exe`), парсинг `IconFile=`/`IconIndex=` из `.url`, `SHGetFileInfoW` (включая `SHGFI_USEFILEATTRIBUTES`) и `has_explorer_frame_box`.
 - `src/tray.rs` — Fluent-иконка в трее и показ кастомного Fluent-меню.
 - `src/tray_menu.rs` — сборка `FluentMenuSpec` системного трея (быстрый ряд, Погода/Заметки, фильтр `TrayMenuVisibility`) и декодирование `TrayAction`.
 - `src/shell.rs` — диалоги выбора иконки/файлов/папки, буфер обмена, CSPRNG (`BCryptGenRandom`), запуск системных утилит, открытие расположения файла (`explorer /select`).
