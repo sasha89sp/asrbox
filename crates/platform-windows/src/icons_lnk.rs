@@ -79,7 +79,10 @@ pub fn resolve_simple_lnk_exe(lnk_path: &Path) -> Option<PathBuf> {
 
             let mut args_buf = [0u16; 520];
             if link.GetArguments(&mut args_buf).is_ok() {
-                let end = args_buf.iter().position(|&c| c == 0).unwrap_or(args_buf.len());
+                let end = args_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(args_buf.len());
                 if !String::from_utf16_lossy(&args_buf[..end]).trim().is_empty() {
                     return None;
                 }

@@ -40,7 +40,8 @@ impl DockIconCache {
             return cached.clone();
         }
         let exe = resolve_exe_name(resolved_path);
-        self.exe_names.insert(resolved_path.to_path_buf(), exe.clone());
+        self.exe_names
+            .insert(resolved_path.to_path_buf(), exe.clone());
         exe
     }
 
