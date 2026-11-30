@@ -186,11 +186,7 @@ fn build_dock_menu_spec(state: &DockMenuState) -> FluentMenuSpec {
     }
 }
 
-fn push_hovered_item_actions(
-    items: &mut Vec<FluentMenuItem>,
-    is_separator: bool,
-    is_folder: bool,
-) {
+fn push_hovered_item_actions(items: &mut Vec<FluentMenuItem>, is_separator: bool, is_folder: bool) {
     if is_separator {
         items.push(act(
             CMD_REMOVE_ITEM,

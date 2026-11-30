@@ -82,7 +82,13 @@ impl DockPlatform for WindowsDockHost {
         screen_point: PixelPoint,
         state: &DockMenuState,
     ) -> Result<Option<DockMenuAction>, String> {
-        show_dock_context_menu(self.hinstance, self.host_hwnd, screen_point, state, self.theme)
+        show_dock_context_menu(
+            self.hinstance,
+            self.host_hwnd,
+            screen_point,
+            state,
+            self.theme,
+        )
     }
 
     fn show_tray_menu(
