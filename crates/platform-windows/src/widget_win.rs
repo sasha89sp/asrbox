@@ -18,11 +18,6 @@ use crate::autostart::cred_load;
 use crate::fluent_menu::show_fluent_menu;
 use crate::font_engine::set_active_font_renderer;
 use crate::http::{spawn_http_get, spawn_http_get_headers};
-use crate::notes_win::{
-    apply_notes_win_theme, close_notes_win, focus_notes_input_win, notes_hwnd_or, open_notes_win,
-    present_notes_win, read_notes_input, set_notes_win_layer, set_notes_win_opacity,
-    write_notes_input,
-};
 use crate::overlay_telemetry::request_overlay_sample;
 use crate::present_layered_bgra;
 use crate::shell::{launch_system_tool, open_in_notepad, open_url_str};
@@ -290,56 +285,34 @@ impl WidgetPlatform for WindowsDockHost {
 
     fn open_notes_window(
         &mut self,
-        title: &str,
-        rect: PixelRect,
-        layer: WidgetLayer,
-        opacity_percent: u8,
-        palette: FluentPalette,
+        _title: &str,
+        _rect: PixelRect,
+        _layer: WidgetLayer,
+        _opacity_percent: u8,
+        _palette: FluentPalette,
     ) -> Result<(), String> {
-        let (ui_font, _) = self.tools.ensure_fonts();
-        open_notes_win(
-            self.hinstance,
-            title,
-            rect,
-            layer,
-            opacity_percent,
-            ui_font,
-            palette,
-        )
+        Ok(())
     }
 
-    fn close_notes_window(&mut self) {
-        close_notes_win();
+    fn close_notes_window(&mut self) {}
+
+    fn present_notes_frame(&mut self, _frame: &WidgetFrame, _inputs: NotesInputRects) {}
+
+    fn notes_input_text(&self, _slot: u8) -> String {
+        String::new()
     }
 
-    fn present_notes_frame(&mut self, frame: &WidgetFrame, inputs: NotesInputRects) {
-        present_notes_win(frame, inputs);
-    }
+    fn set_notes_input_text(&self, _slot: u8, _text: &str) {}
 
-    fn notes_input_text(&self, slot: u8) -> String {
-        read_notes_input(slot)
-    }
-
-    fn set_notes_input_text(&self, slot: u8, text: &str) {
-        write_notes_input(slot, text);
-    }
-
-    fn focus_notes_input(&self, slot: u8) {
-        focus_notes_input_win(slot);
-    }
+    fn focus_notes_input(&self, _slot: u8) {}
 
     fn apply_notes_theme(&mut self, palette: FluentPalette) {
         self.theme = palette;
-        apply_notes_win_theme(palette);
     }
 
-    fn set_notes_layer(&mut self, layer: WidgetLayer) {
-        set_notes_win_layer(layer);
-    }
+    fn set_notes_layer(&mut self, _layer: WidgetLayer) {}
 
-    fn set_notes_opacity(&mut self, opacity_percent: u8) {
-        set_notes_win_opacity(opacity_percent);
-    }
+    fn set_notes_opacity(&mut self, _opacity_percent: u8) {}
 
     fn show_notes_popup_menu(
         &mut self,
@@ -347,8 +320,7 @@ impl WidgetPlatform for WindowsDockHost {
         spec: &FluentMenuSpec,
         palette: FluentPalette,
     ) -> Result<Option<u32>, String> {
-        let owner = notes_hwnd_or(self.host_hwnd);
-        show_fluent_menu(self.hinstance, owner, screen_pt, spec, palette)
+        show_fluent_menu(self.hinstance, self.host_hwnd, screen_pt, spec, palette)
     }
 
     fn set_theme(&mut self, palette: FluentPalette) {

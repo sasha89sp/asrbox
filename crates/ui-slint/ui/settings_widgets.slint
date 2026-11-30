@@ -57,6 +57,8 @@ export component SettingsWidgetsView inherits VerticalLayout {
     in property <bool> notes-pane-folders: true;
     in property <bool> notes-pane-list: true;
     in property <bool> notes-pane-editor: true;
+    in property <bool> notes-description-only: false;
+    in property <int> notes-font-size: 13;
 
     callback toggle-section(string);
     callback select-widget(int);
@@ -107,6 +109,8 @@ export component SettingsWidgetsView inherits VerticalLayout {
     callback set-notes-layer(int);
     callback set-notes-opacity(int);
     callback toggle-notes-pane(int);
+    callback set-notes-description-only(bool);
+    callback set-notes-font-size(int);
     callback open-notes-folder();
 
     min-width: 0px;
@@ -441,10 +445,21 @@ export component SettingsWidgetsView inherits VerticalLayout {
         SettingRow {
             title: Theme.is-ru ? "Открыть окно Заметок" : "Show Notes Window";
             subtitle: Theme.is-ru
-                ? "Ctrl+1 / Ctrl+2 / Ctrl+3 скрывают и открывают колонки"
-                : "Ctrl+1 / Ctrl+2 / Ctrl+3 toggle columns";
+                ? "Ctrl+1/2/3 — колонки, Ctrl+4 — только описание, Ctrl++/-/0 — размер текста"
+                : "Ctrl+1/2/3 panes, Ctrl+4 description only, Ctrl++/-/0 text size";
             GlassButton { label: Theme.is-ru ? "Папка заметок" : "Notes Folder"; compact: true; clicked => { root.open-notes-folder(); } }
             GlassSwitch { checked: root.notes-visible; toggled(v) => { root.set-notes-visible(v); } }
+        }
+        SettingRow {
+            title: Theme.is-ru ? "Только описание (весь виджет)" : "Description Only";
+            subtitle: Theme.is-ru
+                ? "Скрывает папки, список и задачи — остаётся тонкая шапка и текст описания"
+                : "Hides folders, list and tasks, keeping only the thin header and description";
+            GlassSwitch { checked: root.notes-description-only; toggled(v) => { root.set-notes-description-only(v); } }
+        }
+        SettingRow {
+            title: Theme.is-ru ? "Размер текста описания" : "Description Font Size";
+            GlassSlider { min-val: 10; max-val: 28; value: root.notes-font-size; unit: " px"; changed(v) => { root.set-notes-font-size(v); } }
         }
         SettingRow {
             title: Theme.is-ru ? "Слой окна" : "Window Layer";

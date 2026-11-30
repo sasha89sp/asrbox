@@ -5,15 +5,15 @@ use asrbox_mod_debug::LogLevel;
 use asrbox_mod_settings::{SettingsAction, SettingsTab, WidgetSubTab};
 use asrbox_mod_widgets::{load_notes_config, save_notes_config, YANDEX_WEATHER_CRED_TARGET};
 use asrbox_platform_api::{
-    AccentPreset, AppLanguage, DesignTheme, DockPlatform, FontRenderer, IconProvider, ThemeMode,
-    ToolsPlatform, WidgetPlatform,
+    AccentPreset, AppLanguage, DesignTheme, DockPlatform, FontRenderer, ThemeMode, ToolsPlatform,
+    WidgetPlatform,
 };
 use asrbox_ui_slint::{decode_ui_cmd, unescape_field, UiModuleStatus, UiRuntimeStatus};
 
 use crate::slint_ui::UiProcKind;
 use crate::AppController;
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn open_slint_settings<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,

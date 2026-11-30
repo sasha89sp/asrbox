@@ -29,14 +29,6 @@ pub(crate) fn active_font_renderer() -> FontRenderer {
     ACTIVE_RENDERER.with(Cell::get)
 }
 
-pub(crate) fn preferred_ui_font_face() -> &'static str {
-    if has_segoe_ui_variable() {
-        SEGOE_VAR_TEXT
-    } else {
-        SEGOE_FALLBACK
-    }
-}
-
 pub(crate) fn dwrite_font_face() -> &'static str {
     if has_segoe_ui_variable() {
         SEGOE_VAR_DWRITE

@@ -2,17 +2,15 @@
 
 use std::time::Instant;
 
-use asrbox_core::{IsolationMode, ModuleId, SupervisorCmd, WorkerMsg};
+use asrbox_core::{ModuleId, SupervisorCmd, WorkerMsg};
 use asrbox_mod_debug::LogLevel;
-use asrbox_mod_settings::{BrowserTab, SettingsTab, WidgetSubTab};
-use asrbox_platform_api::{
-    DockPlatform, IconProvider, LocalDateTime, ToolsPlatform, WidgetPlatform,
-};
+use asrbox_mod_settings::{SettingsTab, WidgetSubTab};
+use asrbox_platform_api::{DockPlatform, LocalDateTime, ToolsPlatform, WidgetPlatform};
 
 use crate::supervisor::SupervisorEvent;
 use crate::AppController;
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn poll_supervisor<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -45,12 +43,6 @@ impl<I: IconProvider> AppController<I> {
         }
         if let Some(msg) = self.backup.maybe_auto_sync(host, now) {
             self.debug.log(now, LogLevel::Info, "webdav", msg);
-            settings_dirty = true;
-        }
-        if host.is_settings_window_open()
-            && self.diagnostics_monitor_enabled
-            && self.settings_ui.active_browser_tab == BrowserTab::Diagnostics
-        {
             settings_dirty = true;
         }
         if settings_dirty {
@@ -127,26 +119,10 @@ impl<I: IconProvider> AppController<I> {
 
     pub(crate) fn send_or_run_dock_cmd<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
-        host: &mut H,
+        _host: &mut H,
         cmd: SupervisorCmd,
     ) {
-        if self.modules_cfg.isolation == IsolationMode::Process {
-            let _ = self.supervisor.send_cmd(ModuleId::Dock, &cmd);
-            return;
-        }
-        let Some(docks) = self.docks.as_mut() else {
-            return;
-        };
-        match cmd {
-            SupervisorCmd::ReloadConfig => {
-                docks.menu_vis = self.menus_cfg.dock;
-                let _ = docks.reload_from_disk(host, self.safe_mode);
-            }
-            SupervisorCmd::AddDock => docks.add_new_dock(host, &mut self.safe_mode),
-            SupervisorCmd::ToggleDock(id) => docks.toggle_dock(host, id, self.safe_mode),
-            SupervisorCmd::RemoveDock(id) => docks.remove_dock(host, id),
-            _ => {}
-        }
+        let _ = self.supervisor.send_cmd(ModuleId::Dock, &cmd);
     }
 
     pub(crate) fn send_or_run_widgets_cmd<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
@@ -154,60 +130,11 @@ impl<I: IconProvider> AppController<I> {
         host: &mut H,
         cmd: SupervisorCmd,
     ) {
-        if self.modules_cfg.isolation == IsolationMode::Process {
-            let _ = self.supervisor.send_cmd(ModuleId::Widgets, &cmd);
+        if matches!(cmd, SupervisorCmd::ToggleNotes) {
+            self.toggle_slint_notes(host);
             return;
         }
-        match cmd {
-            SupervisorCmd::ReloadConfig => {
-                let wvis = self.menus_cfg.widget;
-                if let Some(c) = self.calendar.as_mut() {
-                    c.set_menu_visibility(wvis);
-                    let _ = c.reload_config_and_refresh(host);
-                    let _ = c.sync_window(host, self.safe_mode);
-                }
-                if let Some(s) = self.sysmon.as_mut() {
-                    s.set_menu_visibility(wvis);
-                    let _ = s.reload_config(host, self.safe_mode);
-                }
-                if let Some(w) = self.weather.as_mut() {
-                    w.set_menu_visibility(wvis);
-                    let _ = w.reload_config(host, self.safe_mode);
-                }
-            }
-            SupervisorCmd::ToggleCalendar => {
-                if let Some(c) = self.calendar.as_mut() {
-                    c.toggle_visible(host, false);
-                }
-            }
-            SupervisorCmd::RefreshCalendar => {
-                if let Some(c) = self.calendar.as_mut() {
-                    c.on_refresh_tick(host);
-                }
-            }
-            SupervisorCmd::ToggleSysMonitor => {
-                if let Some(s) = self.sysmon.as_mut() {
-                    s.toggle_visible(host, false);
-                }
-            }
-            SupervisorCmd::RefreshSysMonitor => {
-                if let Some(s) = self.sysmon.as_mut() {
-                    s.on_refresh_tick(host);
-                }
-            }
-            SupervisorCmd::ToggleWeather => {
-                if let Some(w) = self.weather.as_mut() {
-                    w.toggle_visible(host, false);
-                }
-            }
-            SupervisorCmd::RefreshWeather => {
-                if let Some(w) = self.weather.as_mut() {
-                    w.on_refresh_tick(host);
-                }
-            }
-            SupervisorCmd::ToggleNotes => self.toggle_slint_notes(host),
-            _ => {}
-        }
+        let _ = self.supervisor.send_cmd(ModuleId::Widgets, &cmd);
     }
 
     pub(crate) fn reload_module_config<H: DockPlatform + WidgetPlatform + ToolsPlatform>(

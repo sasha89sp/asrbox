@@ -6,7 +6,7 @@ use std::mem;
 use asrbox_platform_api::{AccentPreset, FluentPalette, PixelPoint, PlatformEvent};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
+use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
@@ -16,7 +16,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::app_icon::{cleanup_app_icons, large_app_icon, small_app_icon};
-use crate::dock_proc::dock_wnd_proc;
 use crate::dwrite_text::cleanup_dwrite_cache;
 use crate::fluent_menu::fluent_menu_wnd_proc;
 use crate::folder_popup::folder_popup_wnd_proc;
@@ -24,22 +23,13 @@ use crate::font_engine::cleanup_font_cache;
 use crate::github_http::{drain_github_results, WM_GITHUB_DONE};
 use crate::http::{drain_http_results, WM_HTTP_DONE};
 use crate::metrics::ProcessMetricsSampler;
-use crate::notes_proc::notes_wnd_proc;
-use crate::notes_win::close_notes_win;
 use crate::overlay_telemetry::{drain_overlay_results, WM_OVERLAY_DONE};
 use crate::query_primary_work_area;
-use crate::settings_proc::settings_wnd_proc;
 use crate::sys_telemetry::{drain_telemetry_results, WM_TELEMETRY_DONE};
-use crate::tools_proc::{about_wnd_proc, debug_wnd_proc};
-use crate::tools_win::ToolsWinState;
 use crate::tray::{TrayIconHandle, WM_TRAYICON};
 use crate::webdav_http::{drain_webdav_results, WM_WEBDAV_DONE};
 use crate::widget_proc::widget_wnd_proc;
 
-pub(crate) const ANIMATION_TIMER_ID: usize = 1;
-pub(crate) const ANIMATION_TICK_MS: u32 = 16;
-pub(crate) const RUNNING_POLL_TIMER_ID: usize = 2;
-pub(crate) const RUNNING_POLL_MS: u32 = 2000;
 const SUPERVISOR_TICK_TIMER_ID: usize = 3;
 const SUPERVISOR_TICK_MS: u32 = 500;
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -56,10 +46,8 @@ pub struct WindowsDockHost {
     pub(crate) hinstance: HINSTANCE,
     pub(crate) host_hwnd: HWND,
     _tray: Option<TrayIconHandle>,
-    pub(crate) windows: HashMap<u64, HWND>,
     pub(crate) widget_windows: HashMap<u64, HWND>,
     pub(crate) tooltip_hwnd: Option<HWND>,
-    pub(crate) tools: ToolsWinState,
     pub(crate) metrics: ProcessMetricsSampler,
     pub(crate) theme: FluentPalette,
 }
@@ -79,17 +67,10 @@ impl WindowsDockHost {
             let hmod =
                 GetModuleHandleW(None).map_err(|err| format!("GetModuleHandleW failed: {err}"))?;
             let hinstance = HINSTANCE::from(hmod);
-            let bg = HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut c_void);
             register_class(
                 hinstance,
                 w!("AsrboxHostWindow"),
                 Some(host_wnd_proc),
-                HBRUSH::default(),
-            )?;
-            register_class(
-                hinstance,
-                w!("AsrboxDockWindow"),
-                Some(dock_wnd_proc),
                 HBRUSH::default(),
             )?;
             register_class(
@@ -108,20 +89,6 @@ impl WindowsDockHost {
                 hinstance,
                 w!("AsrboxFolderPopupWindow"),
                 Some(folder_popup_wnd_proc),
-                HBRUSH::default(),
-            )?;
-            register_class(hinstance, w!("AsrboxDebugWindow"), Some(debug_wnd_proc), bg)?;
-            register_class(hinstance, w!("AsrboxAboutWindow"), Some(about_wnd_proc), bg)?;
-            register_class(
-                hinstance,
-                w!("AsrboxSettingsWindow"),
-                Some(settings_wnd_proc),
-                HBRUSH::default(),
-            )?;
-            register_class(
-                hinstance,
-                w!("AsrboxNotesWindow"),
-                Some(notes_wnd_proc),
                 HBRUSH::default(),
             )?;
 
@@ -151,10 +118,8 @@ impl WindowsDockHost {
                 hinstance,
                 host_hwnd,
                 _tray: tray,
-                windows: HashMap::new(),
                 widget_windows: HashMap::new(),
                 tooltip_hwnd: None,
-                tools: ToolsWinState::new(),
                 metrics: ProcessMetricsSampler::new(),
                 theme: FluentPalette::dark(AccentPreset::Blue),
             })
@@ -218,17 +183,12 @@ pub fn wake_host_window(hwnd_raw: usize) {
 
 impl Drop for WindowsDockHost {
     fn drop(&mut self) {
-        close_notes_win();
-        self.tools.cleanup();
-        let dock_hwnds: Vec<HWND> = self.windows.values().copied().collect();
         let widget_hwnds: Vec<HWND> = self.widget_windows.values().copied().collect();
-        self.windows.clear();
         self.widget_windows.clear();
         // SAFETY: Destroying owned HWNDs on the UI thread during teardown.
         unsafe {
-            let _ = KillTimer(Some(self.host_hwnd), RUNNING_POLL_TIMER_ID);
             let _ = KillTimer(Some(self.host_hwnd), SUPERVISOR_TICK_TIMER_ID);
-            for hwnd in dock_hwnds.into_iter().chain(widget_hwnds) {
+            for hwnd in widget_hwnds {
                 let _ = DestroyWindow(hwnd);
             }
             if let Some(tip) = self.tooltip_hwnd.take() {
@@ -289,10 +249,6 @@ unsafe extern "system" fn host_wnd_proc(
         WM_WAKE_EVENTS => LRESULT(0),
         WM_IPC_WAKE => {
             push_event(PlatformEvent::SupervisorTick);
-            LRESULT(0)
-        }
-        WM_TIMER if wparam.0 == RUNNING_POLL_TIMER_ID => {
-            push_event(PlatformEvent::RunningPollTick);
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == SUPERVISOR_TICK_TIMER_ID => {

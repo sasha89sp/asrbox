@@ -11,10 +11,9 @@ use asrbox_mod_overlay::{
     MAX_OVERLAY_REFRESH_MS, MAX_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT, MIN_OVERLAY_REFRESH_MS,
     MIN_OVERLAY_WIDTH, OVERLAY_WIDGET_ID,
 };
-use asrbox_mod_settings::{OverlaySettingsView, SettingsAction};
+use asrbox_mod_settings::SettingsAction;
 use asrbox_platform_api::{
-    load_appearance_config, DockPlatform, IconProvider, PixelRect, PlatformEvent, ToolsPlatform,
-    WidgetPlatform,
+    load_appearance_config, DockPlatform, PixelRect, PlatformEvent, ToolsPlatform, WidgetPlatform,
 };
 use asrbox_platform_windows::{is_process_alive, WindowsDockHost};
 
@@ -152,7 +151,7 @@ fn handle_overlay_worker_event(
     }
 }
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn sync_inproc_overlay<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -160,13 +159,7 @@ impl<I: IconProvider> AppController<I> {
         let want =
             self.modules_cfg.isolation == IsolationMode::InProc && self.modules_cfg.overlay_enabled;
         if want && self.overlay.is_none() {
-            let mon = PixelRect {
-                x: self.work_area.x,
-                y: self.work_area.y,
-                width: self.work_area.width,
-                height: self.work_area.height,
-            };
-            let mut ov = GameOverlay::load(self.paths.overlay_cfg.clone(), mon);
+            let mut ov = GameOverlay::load(self.paths.overlay_cfg.clone(), self.work_area);
             ov.set_palette(host, self.appearance.palette());
             let _ = ov.set_setup_mode(host, self.overlay_setup_mode);
             self.debug.log(
@@ -285,23 +278,6 @@ impl<I: IconProvider> AppController<I> {
                 true
             }
             _ => false,
-        }
-    }
-
-    pub(crate) fn build_overlay_settings_view(&self) -> OverlaySettingsView {
-        let cfg = load_overlay_config(&self.paths.overlay_cfg).unwrap_or_default();
-        OverlaySettingsView {
-            module_enabled: self.modules_cfg.overlay_enabled,
-            auto_games_only: cfg.auto_games_only,
-            force_topmost_fullscreen: cfg.force_topmost_fullscreen,
-            setup_mode: self.overlay_setup_mode,
-            anchor_index: cfg.anchor.to_index(),
-            x: cfg.x,
-            y: cfg.y,
-            opacity_percent: cfg.opacity_percent,
-            width: cfg.width,
-            height: cfg.height,
-            refresh_interval_ms: cfg.refresh_interval_ms,
         }
     }
 

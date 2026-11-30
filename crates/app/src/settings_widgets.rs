@@ -14,8 +14,7 @@ use asrbox_mod_widgets::{
     MIN_SYSMON_WIDTH,
 };
 use asrbox_platform_api::{
-    AppLanguage, DockPlatform, FluentMenuItem, FluentMenuSpec, IconProvider, ToolsPlatform,
-    WidgetPlatform,
+    AppLanguage, DockPlatform, FluentMenuItem, FluentMenuSpec, ToolsPlatform, WidgetPlatform,
 };
 
 use crate::dock_shortcuts::{
@@ -23,7 +22,7 @@ use crate::dock_shortcuts::{
 };
 use crate::{AppController, APP_VERSION};
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn apply_widget_setting<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -207,12 +206,10 @@ impl<I: IconProvider> AppController<I> {
                 if text.is_empty() {
                     false
                 } else {
-                    self.settings_ui.reset_dock_input_sync();
                     edit_dock_item(&mut cfgs, dock_id, *item_id, |it| it.label = text)
                 }
             }
             SettingsAction::ResetDockItemLabel { dock_id, item_id } => {
-                self.settings_ui.reset_dock_input_sync();
                 edit_dock_item(&mut cfgs, dock_id, *item_id, |it| {
                     it.label = default_label_for_path(&it.target);
                 })
@@ -291,8 +288,6 @@ impl<I: IconProvider> AppController<I> {
                 }
             }
             SettingsAction::RemoveDockItem { dock_id, item_id } => {
-                self.settings_ui.selected_dock_item = None;
-                self.settings_ui.reset_dock_input_sync();
                 let mut removed = false;
                 edit_dock(&mut cfgs, dock_id, |c| {
                     let before = c.items.len();

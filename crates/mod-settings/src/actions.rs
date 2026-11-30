@@ -171,6 +171,8 @@ pub enum SettingsAction {
     SetNotesLayer(WidgetLayer),
     SetNotesOpacity(u8),
     ToggleNotesPane(u8),
+    SetNotesDescriptionOnly(bool),
+    SetNotesFontSize(u16),
     OpenNotesFolder,
     // Game Overlay
     SetOverlayAutoGamesOnly(bool),

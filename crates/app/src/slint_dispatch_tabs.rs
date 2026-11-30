@@ -7,12 +7,12 @@ use asrbox_mod_widgets::{
     CalendarSource, YANDEX_WEATHER_CRED_TARGET,
 };
 use asrbox_platform_api::{
-    DockPlatform, IconProvider, ThemeMode, ToolsPlatform, TrayAction, WidgetLayer, WidgetPlatform,
+    DockPlatform, ThemeMode, ToolsPlatform, TrayAction, WidgetLayer, WidgetPlatform,
 };
 
 use crate::AppController;
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn dispatch_tabs_cmd<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -149,6 +149,14 @@ impl<I: IconProvider> AppController<I> {
             "notes_toggle_pane" => {
                 notes_dirty = true;
                 SettingsAction::ToggleNotesPane(arg.parse::<u8>().unwrap_or(0))
+            }
+            "notes_description_only" => {
+                notes_dirty = true;
+                SettingsAction::SetNotesDescriptionOnly(arg == "1")
+            }
+            "notes_font_size" => {
+                notes_dirty = true;
+                SettingsAction::SetNotesFontSize(arg.parse::<u16>().unwrap_or(13))
             }
             "open_notes_folder" => SettingsAction::OpenNotesFolder,
             _ => return None,

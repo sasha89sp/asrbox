@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use asrbox_core::{encode_worker_msg, WorkerMsg};
 use asrbox_platform_api::{
     AppearanceConfig, DockMenuAction, DockMenuState, FluentMenuSpec, HttpFetchResult, IconRequest,
-    LocalDateTime, PixelRect, RgbaImage, WidgetLayer,
+    LocalDateTime, PixelPoint, PixelRect, RgbaImage, WidgetLayer,
 };
 
 pub fn emit_worker_msg(msg: &WorkerMsg) {
@@ -303,4 +303,34 @@ pub fn resolve_simple_lnk_exe(path: &Path) -> Option<PathBuf> {
 #[cfg(not(windows))]
 pub fn resolve_simple_lnk_exe(_path: &Path) -> Option<PathBuf> {
     None
+}
+
+#[cfg(windows)]
+pub fn cursor_screen_pos() -> PixelPoint {
+    asrbox_platform_windows::cursor_screen_pos()
+}
+
+#[cfg(not(windows))]
+pub fn cursor_screen_pos() -> PixelPoint {
+    PixelPoint { x: 0, y: 0 }
+}
+
+#[cfg(windows)]
+pub fn pick_multi_files() -> Result<Vec<PathBuf>, String> {
+    asrbox_platform_windows::pick_multi_files()
+}
+
+#[cfg(not(windows))]
+pub fn pick_multi_files() -> Result<Vec<PathBuf>, String> {
+    Ok(Vec::new())
+}
+
+#[cfg(windows)]
+pub fn import_path_into_dock_folder(src: &Path, folder_dir: &Path) -> Result<PathBuf, String> {
+    asrbox_platform_windows::import_path_into_dock_folder(src, folder_dir)
+}
+
+#[cfg(not(windows))]
+pub fn import_path_into_dock_folder(_src: &Path, _folder_dir: &Path) -> Result<PathBuf, String> {
+    Err("dock folder import unavailable on non-Windows".to_owned())
 }

@@ -7,18 +7,11 @@ use std::thread;
 use std::time::Instant;
 
 use asrbox_core::{decode_supervisor_cmd, encode_worker_msg, ModuleId, SupervisorCmd, WorkerMsg};
-use asrbox_mod_dock::{to_dock_point, to_dock_rect, DockEvent};
-use asrbox_platform_api::{
-    load_appearance_config, load_menu_config, DockPlatform, PlatformEvent, ToolsPlatform,
-};
-use asrbox_platform_windows::{
-    is_process_alive, wake_host_window, WindowsDockHost, WindowsIconProvider,
-};
+use asrbox_platform_api::ToolsPlatform;
+use asrbox_platform_windows::{wake_host_window, WindowsDockHost};
 
-use crate::docks::DockManager;
 use crate::tools::resolve_app_paths;
 use crate::worker_overlay::run_overlay_worker;
-use crate::worker_widgets::run_widgets_worker;
 use crate::APP_VERSION;
 
 pub fn run_worker(module: ModuleId, parent_pid: u32, safe_mode: bool) -> Result<(), String> {
@@ -32,24 +25,20 @@ pub fn run_worker(module: ModuleId, parent_pid: u32, safe_mode: bool) -> Result<
             parent_pid,
             safe_mode,
         ),
-        ModuleId::Overlay => run_legacy_worker(module, parent_pid, safe_mode),
+        ModuleId::Overlay => run_overlay_worker_host(parent_pid),
     }
 }
 
-pub fn run_legacy_worker(module: ModuleId, parent_pid: u32, safe_mode: bool) -> Result<(), String> {
+fn run_overlay_worker_host(parent_pid: u32) -> Result<(), String> {
     let mut host = WindowsDockHost::new_worker()?;
     let hwnd_raw = host.host_hwnd_raw();
     let cmd_queue = spawn_stdin_reader(hwnd_raw);
     host.set_supervisor_timer(true);
     emit_msg(&WorkerMsg::Ready {
-        module: module.as_str().to_owned(),
+        module: ModuleId::Overlay.as_str().to_owned(),
         pid: std::process::id(),
     });
-    match module {
-        ModuleId::Dock => run_dock_worker(&mut host, cmd_queue, parent_pid, safe_mode),
-        ModuleId::Widgets => run_widgets_worker(&mut host, cmd_queue, parent_pid, safe_mode),
-        ModuleId::Overlay => run_overlay_worker(&mut host, cmd_queue, parent_pid),
-    }
+    run_overlay_worker(&mut host, cmd_queue, parent_pid)
 }
 
 fn spawn_stdin_reader(hwnd_raw: usize) -> Arc<Mutex<VecDeque<SupervisorCmd>>> {
@@ -71,175 +60,6 @@ fn spawn_stdin_reader(hwnd_raw: usize) -> Arc<Mutex<VecDeque<SupervisorCmd>>> {
         wake_host_window(hwnd_raw);
     });
     q
-}
-
-fn run_dock_worker(
-    host: &mut WindowsDockHost,
-    cmds: Arc<Mutex<VecDeque<SupervisorCmd>>>,
-    parent_pid: u32,
-    mut safe_mode: bool,
-) -> Result<(), String> {
-    let paths = resolve_app_paths();
-    let appearance_cfg = paths.appearance_cfg.clone();
-    let menus_cfg = paths.menus_cfg.clone();
-    let pal = load_appearance_config(&appearance_cfg).palette();
-    DockPlatform::set_theme(host, pal);
-    let work_area = to_dock_rect(host.primary_work_area()?);
-    let icons = WindowsIconProvider::new();
-    let mut docks = DockManager::load(paths.docks_cfg, APP_VERSION, work_area, icons, host)?;
-    docks.palette = pal;
-    docks.menu_vis = load_menu_config(&menus_cfg).dock;
-    docks.sync_windows(host, safe_mode)?;
-    emit_log(
-        "INFO",
-        "dock",
-        format!("Воркер док-панелей готов (доков: {})", docks.dock_count()),
-    );
-    let mut stats = WorkerStats::new("dock");
-
-    host.run_event_loop(|platform, ev| {
-        if let PlatformEvent::SupervisorTick = ev {
-            if parent_pid > 0 && !is_process_alive(parent_pid) {
-                platform.request_quit();
-                return;
-            }
-            for cmd in drain_cmds(&cmds) {
-                match cmd {
-                    SupervisorCmd::ReloadConfig => {
-                        let next_pal = load_appearance_config(&appearance_cfg).palette();
-                        DockPlatform::set_theme(platform, next_pal);
-                        docks.palette = next_pal;
-                        docks.menu_vis = load_menu_config(&menus_cfg).dock;
-                        if let Ok(n) = docks.reload_from_disk(platform, safe_mode) {
-                            emit_log("INFO", "dock", format!("Перечитан docks.cfg ({n})"));
-                        }
-                    }
-                    SupervisorCmd::AddDock => {
-                        docks.add_new_dock(platform, &mut safe_mode);
-                        emit_msg(&WorkerMsg::ConfigChanged {
-                            module: "dock".to_owned(),
-                        });
-                    }
-                    SupervisorCmd::ToggleDock(id) => {
-                        docks.toggle_dock(platform, id, safe_mode);
-                        emit_msg(&WorkerMsg::ConfigChanged {
-                            module: "dock".to_owned(),
-                        });
-                    }
-                    SupervisorCmd::RemoveDock(id) => {
-                        docks.remove_dock(platform, id);
-                        emit_msg(&WorkerMsg::ConfigChanged {
-                            module: "dock".to_owned(),
-                        });
-                    }
-                    SupervisorCmd::Shutdown => {
-                        docks.persist();
-                        platform.request_quit();
-                    }
-                    _ => {}
-                }
-            }
-            stats.maybe_emit(platform);
-            return;
-        }
-        handle_dock_worker_event(platform, &mut docks, &mut safe_mode, &mut stats, ev);
-    });
-    Ok(())
-}
-
-fn handle_dock_worker_event(
-    host: &mut WindowsDockHost,
-    docks: &mut DockManager<WindowsIconProvider>,
-    safe_mode: &mut bool,
-    stats: &mut WorkerStats,
-    ev: PlatformEvent,
-) {
-    let t0 = Instant::now();
-    stats.events += 1;
-    match ev {
-        PlatformEvent::PointerMove { dock_id, point } => {
-            if docks.step_dock(host, dock_id, DockEvent::PointerMove(to_dock_point(point))) {
-                stats.record_frame(t0);
-            }
-        }
-        PlatformEvent::PointerLeave { dock_id } => {
-            if docks.step_dock(host, dock_id, DockEvent::PointerLeave) {
-                stats.record_frame(t0);
-            }
-        }
-        PlatformEvent::AnimationTick { dock_id, dt_ms } => {
-            if docks.step_dock(host, dock_id, DockEvent::AnimationTick { dt_ms }) {
-                stats.record_frame(t0);
-            }
-        }
-        PlatformEvent::RunningPollTick => {
-            if docks.refresh_running_apps(host) {
-                stats.record_frame(t0);
-            }
-        }
-        PlatformEvent::LeftButtonDown {
-            dock_id,
-            point,
-            screen_point,
-        } => {
-            docks.on_left_down(host, dock_id, to_dock_point(point), screen_point);
-        }
-        PlatformEvent::DockDragMove { screen_point, .. } => {
-            docks.on_drag_move(host, screen_point);
-            stats.record_frame(t0);
-        }
-        PlatformEvent::LeftButtonUp { screen_point, .. } => {
-            if let Some(msg) = docks.on_left_up(host, screen_point) {
-                handle_dock_message(msg);
-            }
-        }
-        PlatformEvent::RightClick {
-            dock_id,
-            point,
-            screen_point,
-        } => {
-            if let Some(msg) =
-                docks.on_right_click(host, dock_id, to_dock_point(point), screen_point, safe_mode)
-            {
-                handle_dock_message(msg);
-            }
-        }
-        PlatformEvent::DropFiles {
-            dock_id,
-            paths,
-            point,
-        } => {
-            let added = docks.on_drop(host, dock_id, paths, to_dock_point(point));
-            emit_log(
-                "INFO",
-                "dock",
-                format!("dock[{dock_id}] добавлено значков: {added}"),
-            );
-            emit_msg(&WorkerMsg::ConfigChanged {
-                module: "dock".to_owned(),
-            });
-        }
-        PlatformEvent::DisplayChanged { work_area } => docks.on_display(host, work_area),
-        _ => {}
-    }
-}
-
-fn handle_dock_message(msg: String) {
-    if msg == "open_settings" {
-        emit_msg(&WorkerMsg::OpenSettings {
-            tab: "dock".to_owned(),
-        });
-        return;
-    }
-    let lvl = if msg.starts_with("error:") {
-        "ERROR"
-    } else {
-        "INFO"
-    };
-    emit_log(lvl, "dock", msg);
-    emit_msg(&WorkerMsg::ConfigChanged {
-        module: "dock".to_owned(),
-    });
 }
 
 pub(crate) struct WorkerStats {

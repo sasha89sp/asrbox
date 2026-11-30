@@ -49,6 +49,14 @@ pub struct ModuleSupervisor {
     safe_mode: bool,
 }
 
+fn module_uses_worker(cfg: &ModulesConfig, id: ModuleId) -> bool {
+    cfg.isolation == IsolationMode::Process || id != ModuleId::Overlay
+}
+
+pub(crate) fn runs_as_worker(cfg: &ModulesConfig, id: ModuleId) -> bool {
+    cfg.is_enabled(id) && module_uses_worker(cfg, id)
+}
+
 impl ModuleSupervisor {
     pub fn new(host_hwnd_raw: usize, safe_mode: bool) -> Self {
         let job = JobObject::new_kill_on_close().ok();
@@ -65,7 +73,7 @@ impl ModuleSupervisor {
     pub fn sync_with_config(&mut self, cfg: &ModulesConfig) -> Vec<String> {
         let mut logs = Vec::new();
         for id in ModuleId::ALL {
-            let want = cfg.isolation == IsolationMode::Process && cfg.is_enabled(id);
+            let want = runs_as_worker(cfg, id);
             if want && !self.workers.contains_key(&id) {
                 if let Some(tr) = self.restarts.get_mut(&id) {
                     tr.halted_note = None;
@@ -118,9 +126,6 @@ impl ModuleSupervisor {
                 events.push(SupervisorEvent::WorkerMsg(msg));
             }
         }
-        if cfg.isolation != IsolationMode::Process {
-            return events;
-        }
         let active_ids: Vec<ModuleId> = self.workers.keys().copied().collect();
         for id in active_ids {
             let exited = self
@@ -131,7 +136,7 @@ impl ModuleSupervisor {
                 continue;
             };
             self.workers.remove(&id);
-            if !cfg.is_enabled(id) {
+            if !runs_as_worker(cfg, id) {
                 continue;
             }
             let restarted = self.maybe_restart_after_crash(id, &mut events);
@@ -151,29 +156,28 @@ impl ModuleSupervisor {
                 let enabled = cfg.is_enabled(id);
                 let tr = self.restarts.get(&id);
                 let restarts = tr.map_or(0, |t| t.total);
-                match cfg.isolation {
-                    IsolationMode::Process => {
-                        let pid = self.workers.get(&id).map(|w| w.pid);
-                        let note = tr
-                            .and_then(|t| t.halted_note.clone())
-                            .unwrap_or_else(|| "не запущен".to_owned());
-                        ModuleStatusView {
-                            id,
-                            enabled,
-                            running: pid.is_some(),
-                            pid,
-                            restarts,
-                            note,
-                        }
+                if module_uses_worker(cfg, id) {
+                    let pid = self.workers.get(&id).map(|w| w.pid);
+                    let note = tr
+                        .and_then(|t| t.halted_note.clone())
+                        .unwrap_or_else(|| "не запущен".to_owned());
+                    ModuleStatusView {
+                        id,
+                        enabled,
+                        running: pid.is_some(),
+                        pid,
+                        restarts,
+                        note,
                     }
-                    IsolationMode::InProc => ModuleStatusView {
+                } else {
+                    ModuleStatusView {
                         id,
                         enabled,
                         running: enabled,
                         pid: None,
                         restarts: 0,
                         note: "inproc".to_owned(),
-                    },
+                    }
                 }
             })
             .collect()

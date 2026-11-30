@@ -99,10 +99,24 @@ pub fn build_notes_context_menu(cfg: &NotesWidgetConfig) -> FluentMenuSpec {
         menu_act(31, "Список заметок (Ctrl+2)", cfg.show_list_pane),
         menu_act(32, "Редактор (Ctrl+3)", cfg.show_editor_pane),
     ];
+    let font_label = format!("Размер текста ({} px)", cfg.font_size_px);
+    let font_items = vec![
+        menu_act(35, "Увеличить (Ctrl++)", false),
+        menu_act(36, "Уменьшить (Ctrl+-)", false),
+        menu_act(37, "Сбросить (13 px · Ctrl+0)", false),
+    ];
     FluentMenuSpec {
         quick_actions: Vec::new(),
-        min_width: 210,
+        min_width: 220,
         items: vec![
+            menu_act(33, "Только описание (Ctrl+4)", cfg.description_only),
+            FluentMenuItem::Submenu {
+                icon: Some("Aa".to_owned()),
+                label: font_label,
+                enabled: true,
+                items: font_items,
+            },
+            FluentMenuItem::Separator,
             FluentMenuItem::Submenu {
                 icon: Some("◫".to_owned()),
                 label: "Слой отображения".to_owned(),
@@ -156,6 +170,24 @@ pub fn apply_notes_menu_choice(g: &mut LocalNotesState, ui: &NotesWindow, cmd: u
                 emit_notes_cmd("notes_changed", "");
             }
         }
+        33 => {
+            g.cfg.description_only = !g.cfg.description_only;
+            g.persist_cfg();
+            g.sync_ui(ui, false);
+            emit_notes_cmd("notes_changed", "");
+        }
+        35..=37 => {
+            let delta = match cmd {
+                35 => 1,
+                36 => -1,
+                _ => 0,
+            };
+            if g.cfg.adjust_font_size(delta) {
+                g.persist_cfg();
+                g.sync_ui(ui, false);
+                emit_notes_cmd("notes_changed", "");
+            }
+        }
         40 => emit_notes_cmd("open_notes_folder", ""),
         41 => emit_notes_cmd("open_notes_settings", ""),
         42 => {
@@ -203,6 +235,8 @@ pub fn sync_notes_window_ui(
     ui.set_show_folders(cfg.show_folders_pane);
     ui.set_show_list(cfg.show_list_pane);
     ui.set_show_editor(cfg.show_editor_pane);
+    ui.set_description_only(cfg.description_only);
+    ui.set_editor_font_size(i32::from(cfg.font_size_px));
 
     let folder_rows = build_folder_rows(db, cfg);
     ui.set_folders(ModelRc::from(Rc::new(VecModel::from(folder_rows))));

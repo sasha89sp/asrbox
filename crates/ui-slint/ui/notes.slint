@@ -30,6 +30,8 @@ export component NotesWindow inherits Window {
     in property <bool> show-folders: true;
     in property <bool> show-list: true;
     in property <bool> show-editor: true;
+    in property <bool> description-only: false;
+    in property <int> editor-font-size: 13;
 
     in property <[SlintFolderRow]> folders: [];
     in property <[SlintNoteCardRow]> notes: [];
@@ -54,6 +56,8 @@ export component NotesWindow inherits Window {
     callback open-context-menu();
 
     callback toggle-pane(int);
+    callback toggle-description-only();
+    callback change-font-size(int);
     callback select-folder(int);
     callback toggle-folder-expand(int);
     callback create-folder(string);
@@ -71,7 +75,7 @@ export component NotesWindow inherits Window {
     callback toggle-task(int);
     callback delete-task(int);
 
-    // Keyboard shortcuts: Ctrl+1 / Ctrl+2 / Ctrl+3 toggle columns
+    // Keyboard shortcuts: Ctrl+1/2/3 columns, Ctrl+4 description-only, Ctrl++/-/0 text size
     FocusScope {
         width: 100%;
         height: 100%;
@@ -87,6 +91,22 @@ export component NotesWindow inherits Window {
             }
             if (ev.modifiers.control && ev.text == "3") {
                 root.toggle-pane(2);
+                return EventResult.accept;
+            }
+            if (ev.modifiers.control && ev.text == "4") {
+                root.toggle-description-only();
+                return EventResult.accept;
+            }
+            if (ev.modifiers.control && (ev.text == "+" || ev.text == "=")) {
+                root.change-font-size(1);
+                return EventResult.accept;
+            }
+            if (ev.modifiers.control && (ev.text == "-" || ev.text == "_")) {
+                root.change-font-size(-1);
+                return EventResult.accept;
+            }
+            if (ev.modifiers.control && ev.text == "0") {
+                root.change-font-size(0);
                 return EventResult.accept;
             }
             EventResult.reject
@@ -118,30 +138,48 @@ export component NotesWindow inherits Window {
                 spacing: 0px;
 
                 FramelessTitleBar {
-                    title: (Theme.is-ru ? "Заметки — asrbox v" : "Notes — asrbox v") + root.app-version;
+                    title: (root.description-only && root.has-active-note && root.active-note-title != "")
+                        ? root.active-note-title
+                        : ((Theme.is-ru ? "Заметки — asrbox v" : "Notes — asrbox v") + root.app-version);
                     drag-window => { root.drag-window(); }
                     right-clicked => { root.open-context-menu(); }
                     minimize-clicked => { root.minimize-window(); }
                     maximize-clicked => { root.maximize-window(); }
                     close-clicked => { root.close-window(); }
 
-                    GlassButton {
+                    if (!root.description-only) : GlassButton {
                         label: Theme.is-ru ? "Папки" : "Folders";
                         active: root.show-folders;
                         compact: true;
                         clicked => { root.toggle-pane(0); }
                     }
-                    GlassButton {
+                    if (!root.description-only) : GlassButton {
                         label: Theme.is-ru ? "Список" : "List";
                         active: root.show-list;
                         compact: true;
                         clicked => { root.toggle-pane(1); }
                     }
-                    GlassButton {
+                    if (!root.description-only) : GlassButton {
                         label: Theme.is-ru ? "Редактор" : "Editor";
                         active: root.show-editor;
                         compact: true;
                         clicked => { root.toggle-pane(2); }
+                    }
+                    GlassButton {
+                        label: Theme.is-ru ? "Текст" : "Text";
+                        active: root.description-only;
+                        compact: true;
+                        clicked => { root.toggle-description-only(); }
+                    }
+                    GlassButton {
+                        label: "A-";
+                        compact: true;
+                        clicked => { root.change-font-size(-1); }
+                    }
+                    GlassButton {
+                        label: "A+";
+                        compact: true;
+                        clicked => { root.change-font-size(1); }
                     }
                 }
 
@@ -150,7 +188,7 @@ export component NotesWindow inherits Window {
                     spacing: 0px;
 
                     // Column 1: Папки (Folders tree)
-                    if (root.show-folders) : Rectangle {
+                    if (root.show-folders && !root.description-only) : Rectangle {
                         width: 184px;
                         background: Theme.sidebar-bg;
 
@@ -305,7 +343,7 @@ export component NotesWindow inherits Window {
                     }
 
                     // Column 2: Список заметок (Notes list)
-                    if (root.show-list) : Rectangle {
+                    if (root.show-list && !root.description-only) : Rectangle {
                         width: 236px;
                         background: transparent;
 
@@ -415,16 +453,16 @@ export component NotesWindow inherits Window {
                     }
 
                     // Column 3: Редактор (Editor + Tasks checklist)
-                    if (root.show-editor) : Rectangle {
+                    if (root.show-editor || root.description-only) : Rectangle {
                         horizontal-stretch: 1;
                         background: transparent;
 
                         VerticalLayout {
-                            padding: 14px;
-                            spacing: 10px;
+                            padding: root.description-only ? 8px : 14px;
+                            spacing: root.description-only ? 6px : 10px;
 
                             // Top search bar matching screenshot
-                            GlassInput {
+                            if (!root.description-only) : GlassInput {
                                 text <=> root.search-query;
                                 placeholder: Theme.is-ru ? "Поиск" : "Search";
                                 trailing-icon: "🔍";
@@ -449,7 +487,7 @@ export component NotesWindow inherits Window {
                                 spacing: 8px;
 
                                 // Editable Note Title
-                                Rectangle {
+                                if (!root.description-only) : Rectangle {
                                     height: 30px;
                                     background: transparent;
                                     clip: true;
@@ -469,14 +507,14 @@ export component NotesWindow inherits Window {
                                     }
                                 }
 
-                                Text {
+                                if (!root.description-only) : Text {
                                     text: root.active-note-updated;
                                     color: Theme.text-muted;
                                     font-size: 11px;
                                 }
 
                                 // Tasks section header + inline add
-                                HorizontalLayout {
+                                if (!root.description-only) : HorizontalLayout {
                                     spacing: 8px;
                                     Text {
                                         horizontal-stretch: 1;
@@ -493,7 +531,7 @@ export component NotesWindow inherits Window {
                                     }
                                 }
 
-                                if (root.adding-task) : HorizontalLayout {
+                                if (!root.description-only && root.adding-task) : HorizontalLayout {
                                     spacing: 6px;
                                     GlassInput {
                                         horizontal-stretch: 1;
@@ -518,7 +556,7 @@ export component NotesWindow inherits Window {
                                 }
 
                                 // Checklist rows (16x16 accent checkboxes + strikethrough)
-                                VerticalLayout {
+                                if (!root.description-only) : VerticalLayout {
                                     spacing: 6px;
 
                                     for t in root.tasks : HorizontalLayout {
@@ -584,12 +622,12 @@ export component NotesWindow inherits Window {
                                 }
 
                                 // 1px divider
-                                Rectangle {
+                                if (!root.description-only) : Rectangle {
                                     height: 1px;
                                     background: Theme.divider-color;
                                 }
 
-                                Text {
+                                if (!root.description-only) : Text {
                                     text: Theme.is-ru ? "Описание:" : "Description:";
                                     color: Theme.text-primary;
                                     font-size: 13px;
@@ -615,7 +653,7 @@ export component NotesWindow inherits Window {
                                                 min-height: 140px;
                                                 text <=> root.active-note-body;
                                                 color: Theme.text-primary;
-                                                font-size: 12.5px;
+                                                font-size: root.editor-font-size * 1px;
                                                 single-line: false;
                                                 wrap: word-wrap;
                                                 selection-background-color: Theme.accent;

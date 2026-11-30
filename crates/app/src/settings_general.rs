@@ -6,20 +6,20 @@ use asrbox_mod_backup::BackupMode;
 use asrbox_mod_debug::LogLevel;
 use asrbox_mod_dock::{save_docks_to_file, DockConfig};
 use asrbox_mod_overlay::{save_overlay_config, OverlayConfig};
-use asrbox_mod_settings::{BrowserTab, DiagnosticsLiveView, SettingsAction};
+use asrbox_mod_settings::{BrowserTab, SettingsAction};
 use asrbox_mod_widgets::{
     save_notes_config, save_sysmon_config, save_weather_config, save_widget_config,
     CalendarWidgetConfig, NotesWidgetConfig, SysMonitorConfig, WeatherWidgetConfig,
 };
 use asrbox_platform_api::{
     save_appearance_config, save_menu_config, AppearanceConfig, ContextMenuConfig, DockPlatform,
-    IconProvider, ToolsPlatform, WidgetPlatform,
+    ToolsPlatform, WidgetPlatform,
 };
 
 use crate::dock_shortcuts::{cleanup_unused_shortcuts, shortcuts_dir_for_config};
 use crate::{AppController, APP_VERSION};
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn open_browser_tab<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -30,40 +30,18 @@ impl<I: IconProvider> AppController<I> {
             BrowserTab::VersionHistory => (0, 2),
             BrowserTab::Main | BrowserTab::WebDavBrowser { .. } => (0, 0),
         };
-        self.settings_ui.open_browser_tab(tab);
         self.open_slint_settings_raw(host, tab_idx, sub_idx);
     }
 
     pub(crate) fn apply_appearance_change<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
-        animate: bool,
     ) {
         let _ = save_appearance_config(&self.paths.appearance_cfg, &self.appearance);
         let pal = self.appearance.palette();
-        if animate {
-            if self.settings_ui.set_target_palette(pal) {
-                host.set_settings_anim_timer(true);
-            }
-        } else {
-            self.settings_ui.set_palette_immediate(pal);
-            host.set_settings_anim_timer(false);
-        }
         host.apply_settings_theme(pal);
         DockPlatform::set_theme(host, pal);
         WidgetPlatform::set_theme(host, pal);
-        if let Some(docks) = self.docks.as_mut() {
-            docks.set_palette(host, pal);
-        }
-        if let Some(cal) = self.calendar.as_mut() {
-            cal.set_palette(host, pal);
-        }
-        if let Some(sys) = self.sysmon.as_mut() {
-            sys.set_palette(host, pal);
-        }
-        if let Some(weather) = self.weather.as_mut() {
-            weather.set_palette(host, pal);
-        }
         if let Some(ov) = self.overlay.as_mut() {
             ov.set_palette(host, pal);
         }
@@ -83,31 +61,31 @@ impl<I: IconProvider> AppController<I> {
             SettingsAction::SetDesignTheme(dt) => {
                 if self.appearance.design_theme != *dt {
                     self.appearance.design_theme = *dt;
-                    self.apply_appearance_change(host, true);
+                    self.apply_appearance_change(host);
                 }
             }
             SettingsAction::SetThemeMode(mode) => {
                 if self.appearance.theme != *mode {
                     self.appearance.theme = *mode;
-                    self.apply_appearance_change(host, true);
+                    self.apply_appearance_change(host);
                 }
             }
             SettingsAction::SetAccentPreset(preset) => {
                 if self.appearance.accent != *preset {
                     self.appearance.accent = *preset;
-                    self.apply_appearance_change(host, true);
+                    self.apply_appearance_change(host);
                 }
             }
             SettingsAction::SetFontRenderer(renderer) => {
                 if self.appearance.font_renderer != *renderer {
                     self.appearance.font_renderer = *renderer;
-                    self.apply_appearance_change(host, false);
+                    self.apply_appearance_change(host);
                 }
             }
             SettingsAction::SetLanguage(lang) => {
                 if self.appearance.language != *lang {
                     self.appearance.language = *lang;
-                    self.apply_appearance_change(host, false);
+                    self.apply_appearance_change(host);
                 }
             }
             SettingsAction::SetTrayMenuVis(vis) => {
@@ -117,9 +95,6 @@ impl<I: IconProvider> AppController<I> {
             SettingsAction::SetDockMenuVis(vis) => {
                 self.menus_cfg.dock = *vis;
                 let _ = save_menu_config(&self.paths.menus_cfg, &self.menus_cfg);
-                if let Some(docks) = self.docks.as_mut() {
-                    docks.menu_vis = *vis;
-                }
                 self.reload_module_config(host, ModuleId::Dock);
             }
             SettingsAction::SetWidgetMenuVis(vis) => {
@@ -249,14 +224,7 @@ impl<I: IconProvider> AppController<I> {
                 Some(self.backup.save_server_remote_dir(host, id))
             }
             SettingsAction::OpenWebDavBrowser(id) => match self.backup.open_browser(host, id) {
-                Ok((server_id, server_name)) => {
-                    self.settings_ui
-                        .open_browser_tab(BrowserTab::WebDavBrowser {
-                            server_id,
-                            server_name,
-                        });
-                    return true;
-                }
+                Ok(_) => return true,
                 Err(e) => Some(Err(e)),
             },
             SettingsAction::WebDavBrowseDir { server_id, path } => {
@@ -300,13 +268,9 @@ impl<I: IconProvider> AppController<I> {
         host: &mut H,
     ) {
         let now = host.local_time_now();
-        self.settings_ui.confirming_reset = false;
         self.appearance = AppearanceConfig::default();
         self.menus_cfg = ContextMenuConfig::default();
         let _ = save_menu_config(&self.paths.menus_cfg, &self.menus_cfg);
-        if let Some(docks) = self.docks.as_mut() {
-            docks.menu_vis = self.menus_cfg.dock;
-        }
         let def_docks = vec![DockConfig::new(1, "Док 1")];
         let _ = save_docks_to_file(&self.paths.docks_cfg, &def_docks, APP_VERSION);
         let sc_dir = shortcuts_dir_for_config(&self.paths.docks_cfg);
@@ -321,86 +285,12 @@ impl<I: IconProvider> AppController<I> {
             self.persist_modules_cfg();
             self.sync_runtime_modules(host);
         }
-        self.apply_appearance_change(host, true);
+        self.apply_appearance_change(host);
         self.debug.log(
             now,
             LogLevel::Info,
             "settings",
             "Выполнен полный сброс настроек (бэкапы, заметки и пароли сохранены)",
         );
-    }
-
-    pub(crate) fn build_diagnostics_view<H: ToolsPlatform>(
-        &self,
-        host: &mut H,
-    ) -> DiagnosticsLiveView {
-        let proc = host.query_process_metrics();
-        let ram_mb = proc.ram_kb as f64 / 1024.0;
-        let cpu_whole = proc.cpu_tenths_pct / 10;
-        let cpu_frac = proc.cpu_tenths_pct % 10;
-        let metrics_lines = vec![
-            format!(
-                "RAM: {ram_mb:.1} МБ · CPU: {cpu_whole}.{cpu_frac}% · Uptime: {} с",
-                proc.uptime_sec
-            ),
-            format!(
-                "GDI: {} · USER: {} · Записей в буфере: {}",
-                proc.gdi_handles,
-                proc.user_handles,
-                self.debug.entries().len()
-            ),
-        ];
-        let module_lines = self
-            .supervisor
-            .status_views(&self.modules_cfg)
-            .into_iter()
-            .map(|m| {
-                let pid_s = m.pid.map_or_else(|| "—".to_owned(), |p| p.to_string());
-                let st = if m.running {
-                    "работает"
-                } else {
-                    "остановлен"
-                };
-                format!(
-                    "{}: {} · PID {} · перезапусков: {} · {}",
-                    m.id.as_str(),
-                    st,
-                    pid_s,
-                    m.restarts,
-                    m.note
-                )
-            })
-            .collect();
-        let filt = self.debug.filter_module();
-        let log_lines: Vec<String> = self
-            .debug
-            .entries()
-            .iter()
-            .rev()
-            .filter(|e| filt.is_none_or(|f| e.module == f))
-            .take(80)
-            .map(|e| {
-                format!(
-                    "[{}] [{}] [{}] {}",
-                    e.timestamp,
-                    e.level.tag(),
-                    e.module,
-                    e.message
-                )
-            })
-            .collect();
-        DiagnosticsLiveView {
-            monitor_enabled: self.diagnostics_monitor_enabled,
-            verbose: self.debug.verbose_trace(),
-            file_log: self.debug.file_logging(),
-            filter_label: self.debug.filter_label().to_owned(),
-            summary_line: format!(
-                "RAM {ram_mb:.1} МБ · CPU {cpu_whole}.{cpu_frac}% · фильтр: {}",
-                self.debug.filter_label()
-            ),
-            metrics_lines,
-            module_lines,
-            log_lines,
-        }
     }
 }

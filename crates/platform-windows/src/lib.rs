@@ -3,9 +3,9 @@ mod app_icon;
 #[cfg(windows)]
 mod autostart;
 #[cfg(windows)]
-mod dock_menu;
+mod dock_folders;
 #[cfg(windows)]
-mod dock_proc;
+mod dock_menu;
 #[cfg(windows)]
 mod dock_tooltip;
 #[cfg(windows)]
@@ -43,19 +43,11 @@ mod job;
 #[cfg(windows)]
 mod metrics;
 #[cfg(windows)]
-mod notes_proc;
-#[cfg(windows)]
-mod notes_win;
-#[cfg(windows)]
 mod overlay_game;
 #[cfg(windows)]
 mod overlay_telemetry;
 #[cfg(windows)]
 mod running;
-#[cfg(windows)]
-mod settings_helpers;
-#[cfg(windows)]
-mod settings_proc;
 #[cfg(windows)]
 mod shell;
 #[cfg(windows)]
@@ -68,10 +60,6 @@ mod sys_net;
 mod sys_procs;
 #[cfg(windows)]
 mod sys_telemetry;
-#[cfg(windows)]
-mod tools_proc;
-#[cfg(windows)]
-mod tools_state;
 #[cfg(windows)]
 mod tools_win;
 #[cfg(windows)]
@@ -100,6 +88,8 @@ mod widget_win;
 mod window;
 
 #[cfg(windows)]
+pub use dock_folders::import_path_into_dock_folder;
+#[cfg(windows)]
 pub use dock_tooltip::{hide_dock_tooltip, show_dock_tooltip};
 #[cfg(windows)]
 pub use icons::WindowsIconProvider;
@@ -108,7 +98,7 @@ pub use icons_lnk::resolve_simple_lnk_exe;
 #[cfg(windows)]
 pub use job::{is_process_alive, JobObject};
 #[cfg(windows)]
-pub use shell::pick_icon_file;
+pub use shell::{pick_icon_file, pick_multi_files};
 #[cfg(windows)]
 pub use slint_host::{
     apply_window_app_icon, cursor_screen_pos, move_window_phys, set_window_bounds_phys,

@@ -133,6 +133,127 @@ pub fn cleanup_unused_shortcuts(configs: &[DockConfig], shortcuts_dir: &Path) {
     }
 }
 
+pub fn folders_dir_for_config(docks_cfg: &Path) -> PathBuf {
+    if let Some(cfg_dir) = docks_cfg.parent() {
+        if cfg_dir.file_name().is_some_and(|n| n == "config") {
+            if let Some(data_dir) = cfg_dir.parent() {
+                return data_dir.join("folders");
+            }
+        }
+        return cfg_dir.join("folders");
+    }
+    PathBuf::from("data").join("folders")
+}
+
+pub fn create_dock_folder(folders_dir: &Path) -> Result<(String, PathBuf), String> {
+    fs::create_dir_all(folders_dir).map_err(|e| format!("create folders dir: {e}"))?;
+    for idx in 1u32..=999 {
+        let candidate = folders_dir.join(format!("folder-{idx}"));
+        if !candidate.exists() {
+            fs::create_dir_all(&candidate).map_err(|e| format!("create dock folder: {e}"))?;
+            return Ok((format!("Папка {idx}"), candidate));
+        }
+    }
+    Err("Достигнут лимит папок дока".to_owned())
+}
+
+pub fn is_shortcut_only_dir(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    let mut shortcut_count = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let lower = name.to_ascii_lowercase();
+        if name.starts_with('.') || lower == "desktop.ini" || lower == "thumbs.db" {
+            continue;
+        }
+        if !path.is_file() || !is_shortcut_file(&path) {
+            return false;
+        }
+        shortcut_count += 1;
+        if shortcut_count > 64 {
+            return false;
+        }
+    }
+    shortcut_count > 0
+}
+
+pub fn import_shortcut_dir(src_dir: &Path, folders_dir: &Path) -> Option<PathBuf> {
+    if !is_shortcut_only_dir(src_dir) || is_inside_dir(src_dir, folders_dir) {
+        return None;
+    }
+    fs::create_dir_all(folders_dir).ok()?;
+    let stem = sanitize_stem(
+        src_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("folder"),
+    );
+    let mut dest = None;
+    for idx in 1u32..=999 {
+        let name = if idx == 1 {
+            stem.clone()
+        } else {
+            format!("{stem}-{idx}")
+        };
+        let candidate = folders_dir.join(name);
+        if !candidate.exists() {
+            if fs::create_dir_all(&candidate).is_ok() {
+                dest = Some(candidate);
+            }
+            break;
+        }
+    }
+    let dest_dir = dest?;
+    let Ok(entries) = fs::read_dir(src_dir) else {
+        return Some(dest_dir);
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && is_shortcut_file(&p) {
+            let _ = localize_shortcut_path(&p, &dest_dir);
+        }
+    }
+    Some(dest_dir)
+}
+
+pub fn cleanup_unused_folders(configs: &[DockConfig], folders_dir: &Path) {
+    let Ok(entries) = fs::read_dir(folders_dir) else {
+        return;
+    };
+    let mut referenced = HashSet::new();
+    for dock in configs {
+        for item in &dock.items {
+            if !item.is_separator() && is_inside_dir(&item.target, folders_dir) {
+                if let Some(name) = item.target.file_name().and_then(|n| n.to_str()) {
+                    referenced.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let keep = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| referenced.contains(&n.to_ascii_lowercase()));
+        if !keep {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
 fn sanitize_stem(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -209,6 +330,26 @@ mod tests {
 
         assert!(keep.exists());
         assert!(!orphan.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shortcut_only_folder_imports_and_cleans_up() {
+        let root = make_temp_dir("folders");
+        let desktop_dir = root.join("Игры");
+        let folders_dir = root.join("data").join("folders");
+        let _ = fs::create_dir_all(&desktop_dir);
+        let _ = fs::write(desktop_dir.join("Game.lnk"), b"lnk-bytes");
+        assert!(is_shortcut_only_dir(&desktop_dir));
+
+        let imported = import_shortcut_dir(&desktop_dir, &folders_dir);
+        assert!(imported.is_some());
+        if let Some(dir) = imported {
+            let _ = fs::remove_dir_all(&desktop_dir);
+            assert!(dir.join("Game.lnk").is_file());
+            cleanup_unused_folders(&[], &folders_dir);
+            assert!(!dir.exists());
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -179,6 +179,27 @@ fn wire_notes_folder_callbacks(ui: &NotesWindow, state: &Rc<RefCell<LocalNotesSt
         }
     });
     let (w, st) = (ui.as_weak(), Rc::clone(state));
+    ui.on_toggle_description_only(move || {
+        let mut g = st.borrow_mut();
+        g.cfg.description_only = !g.cfg.description_only;
+        g.persist_cfg();
+        if let Some(u) = w.upgrade() {
+            g.sync_ui(&u, false);
+        }
+        emit_notes_cmd("notes_changed", "");
+    });
+    let (w, st) = (ui.as_weak(), Rc::clone(state));
+    ui.on_change_font_size(move |delta| {
+        let mut g = st.borrow_mut();
+        if g.cfg.adjust_font_size(delta.clamp(-20, 20) as i16) {
+            g.persist_cfg();
+            if let Some(u) = w.upgrade() {
+                g.sync_ui(&u, false);
+            }
+            emit_notes_cmd("notes_changed", "");
+        }
+    });
+    let (w, st) = (ui.as_weak(), Rc::clone(state));
     ui.on_select_folder(move |fid| {
         let mut g = st.borrow_mut();
         g.cfg.active_folder_id = fid.max(0) as u64;
@@ -436,6 +457,8 @@ fn refresh_notes_from_disk(weak: &Weak<NotesWindow>) {
             g.cfg.show_folders_pane = fresh.show_folders_pane;
             g.cfg.show_list_pane = fresh.show_list_pane;
             g.cfg.show_editor_pane = fresh.show_editor_pane;
+            g.cfg.description_only = fresh.description_only;
+            g.cfg.font_size_px = fresh.font_size_px;
             g.cfg.layer = fresh.layer;
             g.cfg.opacity_percent = fresh.opacity_percent;
             g.cfg.ensure_at_least_one_pane();

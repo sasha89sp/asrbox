@@ -43,6 +43,8 @@ const CMD_LABEL_ICONS: u32 = 160;
 const CMD_LABEL_HOVER: u32 = 161;
 const CMD_LABEL_ICON_TEXT: u32 = 162;
 const CMD_LABEL_ONLY: u32 = 163;
+const CMD_ADD_FOLDER: u32 = 165;
+const CMD_ADD_FILES_TO_FOLDER: u32 = 166;
 
 pub(crate) fn show_dock_context_menu(
     hinstance: HINSTANCE,
@@ -87,7 +89,11 @@ fn build_dock_menu_spec(state: &DockMenuState) -> FluentMenuSpec {
 
     let mut items = Vec::new();
     if vis.show_item_actions && state.hovered_item_id.is_some() {
-        push_hovered_item_actions(&mut items, state.hovered_is_separator);
+        push_hovered_item_actions(
+            &mut items,
+            state.hovered_is_separator,
+            state.hovered_is_folder,
+        );
         items.push(FluentMenuItem::Separator);
     }
     items.push(act(
@@ -99,11 +105,18 @@ fn build_dock_menu_spec(state: &DockMenuState) -> FluentMenuSpec {
     ));
     if vis.show_add_separator {
         items.push(act(
+            CMD_ADD_FOLDER,
+            "Создать папку",
+            Some("⊞"),
+            false,
+            !state.lock_items,
+        ));
+        items.push(act(
             CMD_ADD_SEPARATOR,
             "Добавить разделитель",
             Some("|"),
             false,
-            true,
+            !state.lock_items,
         ));
     }
     if vis.show_lock_controls {
@@ -173,7 +186,11 @@ fn build_dock_menu_spec(state: &DockMenuState) -> FluentMenuSpec {
     }
 }
 
-fn push_hovered_item_actions(items: &mut Vec<FluentMenuItem>, is_separator: bool) {
+fn push_hovered_item_actions(
+    items: &mut Vec<FluentMenuItem>,
+    is_separator: bool,
+    is_folder: bool,
+) {
     if is_separator {
         items.push(act(
             CMD_REMOVE_ITEM,
@@ -183,9 +200,22 @@ fn push_hovered_item_actions(items: &mut Vec<FluentMenuItem>, is_separator: bool
             true,
         ));
     } else {
+        if is_folder {
+            items.push(act(
+                CMD_ADD_FILES_TO_FOLDER,
+                "Добавить файлы в папку...",
+                Some("+"),
+                false,
+                true,
+            ));
+        }
         items.push(act(
             CMD_OPEN_ITEM_FOLDER,
-            "Открыть расположение файла",
+            if is_folder {
+                "Открыть папку в Проводнике"
+            } else {
+                "Открыть расположение файла"
+            },
             Some("↗"),
             false,
             true,
@@ -206,7 +236,11 @@ fn push_hovered_item_actions(items: &mut Vec<FluentMenuItem>, is_separator: bool
         ));
         items.push(act(
             CMD_REMOVE_ITEM,
-            "Удалить значок",
+            if is_folder {
+                "Удалить папку из дока"
+            } else {
+                "Удалить значок"
+            },
             Some("✕"),
             false,
             true,
@@ -415,6 +449,8 @@ fn decode_dock_command(cmd: u32, hovered: Option<u64>) -> Option<DockMenuAction>
         CMD_RESET_ICON => hovered.map(DockMenuAction::ResetItemIcon),
         CMD_REMOVE_ITEM => hovered.map(DockMenuAction::RemoveItem),
         CMD_ADD_SEPARATOR => Some(DockMenuAction::AddSeparator),
+        CMD_ADD_FOLDER => Some(DockMenuAction::AddFolder),
+        CMD_ADD_FILES_TO_FOLDER => hovered.map(DockMenuAction::AddFilesToFolder),
         CMD_TOGGLE_SETTINGS_BTN => Some(DockMenuAction::ToggleSettingsButton),
         CMD_OPEN_SETTINGS => Some(DockMenuAction::OpenSettings),
         CMD_OPEN_DOCK_CFG => Some(DockMenuAction::OpenDockConfig),

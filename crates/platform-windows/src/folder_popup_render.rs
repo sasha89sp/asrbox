@@ -37,6 +37,7 @@ pub(crate) struct FolderPopupLayout {
     pub panel_y: i32,
     pub panel_w: i32,
     pub panel_h: i32,
+    pub add_btn: PixelRect,
     pub explorer_btn: PixelRect,
     pub tiles: Vec<TileSlot>,
 }
@@ -55,15 +56,21 @@ pub(crate) fn compute_folder_popup_layout(entries: &[FolderEntry]) -> FolderPopu
     } else {
         (rows as i32) * TILE_H + (rows.saturating_sub(1) as i32) * TILE_GAP
     };
-    let panel_w = (grid_w + PANEL_PAD * 2).max(248);
+    let panel_w = (grid_w + PANEL_PAD * 2).max(296);
     let panel_h = HEADER_H + 8 + grid_h + PANEL_PAD * 2;
     let total_w = (panel_w + POPUP_SHADOW * 2) as u32;
     let total_h = (panel_h + POPUP_SHADOW * 2) as u32;
 
     let explorer_btn = PixelRect {
-        x: POPUP_SHADOW + panel_w - PANEL_PAD - 96,
+        x: POPUP_SHADOW + panel_w - PANEL_PAD - 86,
         y: POPUP_SHADOW + 8,
-        width: 96,
+        width: 86,
+        height: 24,
+    };
+    let add_btn = PixelRect {
+        x: explorer_btn.x - 86,
+        y: POPUP_SHADOW + 8,
+        width: 80,
         height: 24,
     };
 
@@ -91,6 +98,7 @@ pub(crate) fn compute_folder_popup_layout(entries: &[FolderEntry]) -> FolderPopu
         panel_y: POPUP_SHADOW,
         panel_w,
         panel_h,
+        add_btn,
         explorer_btn,
         tiles,
     }
@@ -126,6 +134,7 @@ pub(crate) fn render_folder_popup(
     layout: &FolderPopupLayout,
     palette: &FluentPalette,
     hovered_tile: Option<usize>,
+    hovered_add: bool,
     hovered_explorer: bool,
 ) -> Result<BgraFrame, String> {
     let mut bgra = BgraFrame::transparent(layout.total_w, layout.total_h);
@@ -135,7 +144,7 @@ pub(crate) fn render_folder_popup(
     texts.push(WidgetTextCmd {
         x: layout.panel_x + PANEL_PAD + 2,
         y: layout.panel_y + 6,
-        width: (layout.explorer_btn.x - (layout.panel_x + PANEL_PAD + 10)).max(60),
+        width: (layout.add_btn.x - (layout.panel_x + PANEL_PAD + 8)).max(56),
         height: 26,
         text: folder_title.to_owned(),
         font_size_px: 13,
@@ -144,38 +153,22 @@ pub(crate) fn render_folder_popup(
         align: TextAlign::Left,
     });
 
-    let btn = layout.explorer_btn;
-    let btn_bg = if hovered_explorer {
-        palette.menu_hover
-    } else if palette.is_dark {
-        [255, 255, 255, 16]
-    } else {
-        [15, 23, 42, 14]
-    };
-    fill_rounded_rect(
+    draw_header_btn(
         &mut bgra,
-        btn.x,
-        btn.y,
-        btn.width as i32,
-        btn.height as i32,
-        6.0,
-        btn_bg,
+        &mut texts,
+        layout.add_btn,
+        "+ Добавить",
+        hovered_add,
+        palette,
     );
-    texts.push(WidgetTextCmd {
-        x: btn.x,
-        y: btn.y,
-        width: btn.width as i32,
-        height: btn.height as i32,
-        text: "↗ Проводник".to_owned(),
-        font_size_px: 11,
-        bold: false,
-        color_rgba: if hovered_explorer {
-            palette.accent
-        } else {
-            palette.text_secondary
-        },
-        align: TextAlign::Center,
-    });
+    draw_header_btn(
+        &mut bgra,
+        &mut texts,
+        layout.explorer_btn,
+        "↗ Папка",
+        hovered_explorer,
+        palette,
+    );
 
     fill_hline(
         &mut bgra,
@@ -191,8 +184,8 @@ pub(crate) fn render_folder_popup(
             y: layout.panel_y + HEADER_H + 16,
             width: layout.panel_w - PANEL_PAD * 2,
             height: 36,
-            text: "Папка пуста".to_owned(),
-            font_size_px: 12,
+            text: "Перетащите ярлыки или нажмите «+ Добавить»".to_owned(),
+            font_size_px: 11,
             bold: false,
             color_rgba: palette.text_muted,
             align: TextAlign::Center,
@@ -208,6 +201,47 @@ pub(crate) fn render_folder_popup(
     }
 
     composite_widget_frame(&WidgetFrame { bgra, texts })
+}
+
+fn draw_header_btn(
+    bgra: &mut BgraFrame,
+    texts: &mut Vec<WidgetTextCmd>,
+    btn: PixelRect,
+    label: &str,
+    hovered: bool,
+    palette: &FluentPalette,
+) {
+    let btn_bg = if hovered {
+        palette.menu_hover
+    } else if palette.is_dark {
+        [255, 255, 255, 16]
+    } else {
+        [15, 23, 42, 14]
+    };
+    fill_rounded_rect(
+        bgra,
+        btn.x,
+        btn.y,
+        btn.width as i32,
+        btn.height as i32,
+        6.0,
+        btn_bg,
+    );
+    texts.push(WidgetTextCmd {
+        x: btn.x,
+        y: btn.y,
+        width: btn.width as i32,
+        height: btn.height as i32,
+        text: label.to_owned(),
+        font_size_px: 11,
+        bold: false,
+        color_rgba: if hovered {
+            palette.accent
+        } else {
+            palette.text_secondary
+        },
+        align: TextAlign::Center,
+    });
 }
 
 fn draw_tile(

@@ -4,14 +4,14 @@ use std::env;
 use std::path::PathBuf;
 
 use asrbox_core::SupervisorCmd;
-use asrbox_mod_about::{build_paths_clipboard, AppPaths};
+use asrbox_mod_about::AppPaths;
 use asrbox_mod_debug::LogLevel;
 use asrbox_mod_dock::load_docks_from_file;
 use asrbox_mod_settings::{BrowserTab, SettingsTab};
 use asrbox_mod_widgets::{load_sysmon_config, load_weather_config, load_widget_config};
 use asrbox_platform_api::{
-    AboutUiCommand, DebugUiCommand, DockPlatform, IconProvider, PixelPoint, ToolsPlatform,
-    TrayAction, TrayMenuEntry, TrayModuleFlags, WidgetPlatform,
+    DockPlatform, PixelPoint, ToolsPlatform, TrayAction, TrayMenuEntry, TrayModuleFlags,
+    WidgetPlatform,
 };
 
 use crate::{AppController, APP_VERSION};
@@ -25,7 +25,7 @@ pub(crate) fn resolve_app_paths() -> AppPaths {
     AppPaths::from_exe_and_data(exe, base.join("data"))
 }
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn on_tray<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -33,33 +33,15 @@ impl<I: IconProvider> AppController<I> {
     ) {
         self.debug.record_event("app", "tray_menu");
         let entries = self.current_tray_entries();
-        let cal_vis = self
-            .calendar
-            .as_ref()
-            .map(|c| c.is_visible())
-            .unwrap_or_else(|| {
-                load_widget_config(&self.paths.widgets_cfg)
-                    .map(|c| c.visible)
-                    .unwrap_or(true)
-            });
-        let sys_vis = self
-            .sysmon
-            .as_ref()
-            .map(|s| s.is_visible())
-            .unwrap_or_else(|| {
-                load_sysmon_config(&self.paths.sysmon_cfg)
-                    .map(|c| c.visible)
-                    .unwrap_or(true)
-            });
-        let weather_vis = self
-            .weather
-            .as_ref()
-            .map(|w| w.is_visible())
-            .unwrap_or_else(|| {
-                load_weather_config(&self.paths.weather_cfg)
-                    .map(|c| c.visible)
-                    .unwrap_or(true)
-            });
+        let cal_vis = load_widget_config(&self.paths.widgets_cfg)
+            .map(|c| c.visible)
+            .unwrap_or(true);
+        let sys_vis = load_sysmon_config(&self.paths.sysmon_cfg)
+            .map(|c| c.visible)
+            .unwrap_or(true);
+        let weather_vis = load_weather_config(&self.paths.weather_cfg)
+            .map(|c| c.visible)
+            .unwrap_or(true);
         let notes_vis = self.slint_ui.is_notes_open();
         let flags = TrayModuleFlags {
             dock_module_enabled: self.modules_cfg.dock_enabled,
@@ -83,9 +65,6 @@ impl<I: IconProvider> AppController<I> {
     }
 
     fn current_tray_entries(&self) -> Vec<TrayMenuEntry> {
-        if let Some(docks) = &self.docks {
-            return docks.tray_entries();
-        }
         load_docks_from_file(&self.paths.docks_cfg)
             .unwrap_or_default()
             .into_iter()
@@ -231,92 +210,9 @@ impl<I: IconProvider> AppController<I> {
             TrayAction::Exit => {
                 self.slint_ui.stop_all();
                 self.supervisor.stop_all();
-                if let Some(docks) = &self.docks {
-                    docks.persist();
-                }
                 host.request_quit();
             }
         }
-    }
-
-    pub(crate) fn on_debug_cmd<H: WidgetPlatform + ToolsPlatform>(
-        &mut self,
-        host: &mut H,
-        cmd: DebugUiCommand,
-    ) {
-        let now = host.local_time_now();
-        match cmd {
-            DebugUiCommand::ToggleVerbose => self.debug.toggle_verbose(now),
-            DebugUiCommand::ToggleFileLog => self.debug.toggle_file_logging(now),
-            DebugUiCommand::CycleFilter => self.debug.cycle_filter(),
-            DebugUiCommand::ClearLogs => self.debug.clear(now),
-            DebugUiCommand::CopyReport => {
-                let proc = host.query_process_metrics();
-                let rep = self
-                    .debug
-                    .build_report(APP_VERSION, &self.paths.data_dir, proc);
-                let res = host.copy_to_clipboard(&rep);
-                self.log_io_result(now, "debug", "Отчёт скопирован в буфер обмена", res);
-            }
-            DebugUiCommand::SaveReport => {
-                let proc = host.query_process_metrics();
-                match self
-                    .debug
-                    .save_report(APP_VERSION, &self.paths.data_dir, proc)
-                {
-                    Ok(path) => {
-                        self.debug.log(
-                            now,
-                            LogLevel::Info,
-                            "debug",
-                            format!("Отчёт сохранён: {}", path.display()),
-                        );
-                        let _ = ToolsPlatform::open_text_file(host, &path);
-                    }
-                    Err(e) => self.debug.log(now, LogLevel::Error, "debug", e),
-                }
-            }
-            DebugUiCommand::WindowClosed => {
-                self.debug
-                    .log(now, LogLevel::Trace, "debug", "Окно диагностики закрыто");
-            }
-        }
-        if host.is_debug_window_open() {
-            self.refresh_debug_ui(host);
-        }
-    }
-
-    pub(crate) fn on_about_cmd<H: WidgetPlatform + ToolsPlatform>(
-        &mut self,
-        host: &mut H,
-        cmd: AboutUiCommand,
-    ) {
-        let now = host.local_time_now();
-        match cmd {
-            AboutUiCommand::OpenDataFolder => {
-                let _ = std::fs::create_dir_all(&self.paths.data_dir);
-                let res = host.open_folder(&self.paths.data_dir);
-                self.log_io_result(now, "about", "Открыта папка data", res);
-            }
-            AboutUiCommand::CopyPaths => {
-                let txt = build_paths_clipboard(&self.paths);
-                let res = host.copy_to_clipboard(&txt);
-                self.log_io_result(now, "about", "Пути скопированы в буфер", res);
-            }
-            AboutUiCommand::WindowClosed => {}
-        }
-    }
-
-    pub(crate) fn refresh_debug_ui<H: ToolsPlatform>(&mut self, host: &mut H) {
-        let proc = host.query_process_metrics();
-        let (summary, logs) = self.debug.render_live(proc);
-        host.update_debug_window(
-            &summary,
-            &logs,
-            self.debug.verbose_trace(),
-            self.debug.file_logging(),
-            self.debug.filter_label(),
-        );
     }
 
     pub(crate) fn log_io_result(

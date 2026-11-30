@@ -4,16 +4,19 @@ use std::path::PathBuf;
 
 use asrbox_core::ModuleId;
 use asrbox_mod_debug::LogLevel;
-use asrbox_mod_dock::{load_docks_from_file, save_docks_to_file, DockConfig, DockItem};
+use asrbox_mod_dock::{
+    folders_dir_for_config, import_shortcut_dir, is_shortcut_only_dir, load_docks_from_file,
+    save_docks_to_file, DockConfig, DockItem,
+};
 use asrbox_mod_settings::SettingsAction;
-use asrbox_platform_api::{DockPlatform, IconProvider, ToolsPlatform, WidgetPlatform};
+use asrbox_platform_api::{DockPlatform, ToolsPlatform, WidgetPlatform};
 use asrbox_platform_windows::resolve_simple_lnk_exe;
 
 use crate::dock_shortcuts::{localize_shortcut_path, shortcuts_dir_for_config};
 use crate::slint_dispatch_tabs::idx_to_layer;
 use crate::{AppController, APP_VERSION};
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn dispatch_dock_cmd<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -115,12 +118,17 @@ impl<I: IconProvider> AppController<I> {
             cfgs.push(DockConfig::new(1, "Док 1"));
         }
         let sc_dir = shortcuts_dir_for_config(&self.paths.docks_cfg);
+        let f_dir = folders_dir_for_config(&self.paths.docks_cfg);
         let mut added = 0usize;
         if let Some(c) = cfgs.iter_mut().find(|d| d.id == id) {
             for p in picked {
                 let orig_label = asrbox_mod_dock::default_label_for_path(&p);
-                let target = resolve_simple_lnk_exe(&p)
-                    .unwrap_or_else(|| localize_shortcut_path(&p, &sc_dir));
+                let target = if is_shortcut_only_dir(&p) {
+                    import_shortcut_dir(&p, &f_dir).unwrap_or(p)
+                } else {
+                    resolve_simple_lnk_exe(&p)
+                        .unwrap_or_else(|| localize_shortcut_path(&p, &sc_dir))
+                };
                 let nid = c.next_item_id();
                 if let Ok(mut item) = DockItem::from_dropped_path(nid, target) {
                     item.label = orig_label;

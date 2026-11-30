@@ -186,6 +186,8 @@ fn apply_weather_and_notes_state(ui: &SettingsWindow, ctx: &SettingsViewContext<
     ui.set_notes_pane_folders(n.show_folders_pane);
     ui.set_notes_pane_list(n.show_list_pane);
     ui.set_notes_pane_editor(n.show_editor_pane);
+    ui.set_notes_description_only(n.description_only);
+    ui.set_notes_font_size(i32::from(n.font_size_px));
 }
 
 pub fn apply_overlay_state(ui: &SettingsWindow, ctx: &SettingsViewContext<'_>) {

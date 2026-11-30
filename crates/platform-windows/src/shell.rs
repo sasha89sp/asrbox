@@ -16,8 +16,8 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, ShellExecuteW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-    SIGDN_FILESYSPATH,
+    FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, SHOpenFolderAndSelectItems, ShellExecuteW,
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -25,6 +25,10 @@ use crate::running::resolve_lnk_target;
 
 pub fn pick_icon_file() -> Result<Option<PathBuf>, String> {
     pick_icon_dialog(HWND::default())
+}
+
+pub fn pick_multi_files() -> Result<Vec<PathBuf>, String> {
+    pick_sync_files_dialog(HWND::default())
 }
 
 pub(crate) fn pick_icon_dialog(owner: HWND) -> Result<Option<PathBuf>, String> {
@@ -147,6 +151,19 @@ unsafe fn run_folder_dialog(owner: HWND) -> Result<Option<PathBuf>, String> {
 }
 
 pub(crate) fn launch_path(path: &Path) -> Result<(), String> {
+    let is_exe = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if is_exe && path.is_file() {
+        let mut cmd = Command::new(path);
+        if let Some(dir) = path.parent().filter(|p| p.is_dir()) {
+            cmd.current_dir(dir);
+        }
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
     let verb = encode_wide_str("open");
     let target: Vec<u16> = path
         .as_os_str()
@@ -163,6 +180,9 @@ pub(crate) fn open_url_str(url: &str) -> Result<(), String> {
 }
 
 pub(crate) fn open_in_notepad(path: &Path) -> Result<(), String> {
+    if Command::new("notepad.exe").arg(path).spawn().is_ok() {
+        return Ok(());
+    }
     let verb = encode_wide_str("open");
     let exe = encode_wide_str("notepad.exe");
     let args = encode_wide_str(&format!("\"{}\"", path.display()));
@@ -170,6 +190,9 @@ pub(crate) fn open_in_notepad(path: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn open_in_explorer(path: &Path) -> Result<(), String> {
+    if Command::new("explorer.exe").arg(path).spawn().is_ok() {
+        return Ok(());
+    }
     let verb = encode_wide_str("open");
     let exe = encode_wide_str("explorer.exe");
     let args = encode_wide_str(&format!("\"{}\"", path.display()));
@@ -188,15 +211,49 @@ pub(crate) fn open_item_location(path: &Path) -> Result<(), String> {
         return open_in_explorer(effective);
     }
     if effective.exists() {
-        let verb = encode_wide_str("open");
-        let exe = encode_wide_str("explorer.exe");
-        let args = encode_wide_str(&format!("/select,\"{}\"", effective.display()));
-        return shell_exec(&verb, &exe, Some(&args));
+        return open_and_select_in_explorer(effective);
     }
     if let Some(parent) = effective.parent().filter(|p| p.exists()) {
         return open_in_explorer(parent);
     }
     Err(format!("Путь не найден: {}", effective.display()))
+}
+
+fn open_and_select_in_explorer(path: &Path) -> Result<(), String> {
+    let raw = path.to_string_lossy();
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let wide = encode_wide_str(clean);
+    // SAFETY: STA COM initialized for SHOpenFolderAndSelectItems; PIDL freed via CoTaskMemFree.
+    let ok = unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let need_uninit = hr.is_ok();
+        let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+        let res = if !pidl.is_null() {
+            let selected = SHOpenFolderAndSelectItems(pidl, None, 0).is_ok();
+            CoTaskMemFree(Some(pidl.cast()));
+            selected
+        } else {
+            false
+        };
+        if need_uninit {
+            CoUninitialize();
+        }
+        res
+    };
+    if ok {
+        return Ok(());
+    }
+    if Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.display()))
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    let verb = encode_wide_str("open");
+    let exe = encode_wide_str("explorer.exe");
+    let args = encode_wide_str(&format!("/select,\"{}\"", path.display()));
+    shell_exec(&verb, &exe, Some(&args))
 }
 
 fn shell_exec(verb: &[u16], file: &[u16], params: Option<&[u16]>) -> Result<(), String> {

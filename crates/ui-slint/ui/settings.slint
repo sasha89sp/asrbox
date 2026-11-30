@@ -233,6 +233,8 @@ export component SettingsWindow inherits Window {
     in property <bool> notes-pane-folders: true;
     in property <bool> notes-pane-list: true;
     in property <bool> notes-pane-editor: true;
+    in property <bool> notes-description-only: false;
+    in property <int> notes-font-size: 13;
 
     // Overlay state
     in property <bool> ov-module-enabled: true;
@@ -724,6 +726,8 @@ export component SettingsWindow inherits Window {
                                 notes-pane-folders: root.notes-pane-folders;
                                 notes-pane-list: root.notes-pane-list;
                                 notes-pane-editor: root.notes-pane-editor;
+                                notes-description-only: root.notes-description-only;
+                                notes-font-size: root.notes-font-size;
 
                                 toggle-section(id) => { root.dispatch("toggle_section", id); }
                                 select-widget(i) => { root.selected-widget = i; }
@@ -766,6 +770,8 @@ export component SettingsWindow inherits Window {
                                 set-notes-layer(i) => { root.dispatch("notes_layer", "\{i}"); }
                                 set-notes-opacity(v) => { root.dispatch("notes_opacity", "\{v}"); }
                                 toggle-notes-pane(i) => { root.dispatch("notes_toggle_pane", "\{i}"); }
+                                set-notes-description-only(v) => { root.dispatch("notes_description_only", v ? "1" : "0"); }
+                                set-notes-font-size(v) => { root.dispatch("notes_font_size", "\{v}"); }
                                 open-notes-folder => { root.dispatch("open_notes_folder", ""); }
                             }
 

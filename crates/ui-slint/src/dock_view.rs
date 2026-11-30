@@ -196,11 +196,37 @@ pub fn compute_dock_item_anchor(
     None
 }
 
+pub fn hit_test_dock_item(
+    cfg: &DockConfig,
+    win_x: i32,
+    win_y: i32,
+    scale_factor: f64,
+    cursor_x: i32,
+    cursor_y: i32,
+) -> Option<u64> {
+    for it in &cfg.items {
+        if it.is_separator() {
+            continue;
+        }
+        if let Some(r) = compute_dock_item_anchor(cfg, it.id, win_x, win_y, scale_factor) {
+            let inside = cursor_x >= r.x
+                && cursor_y >= r.y
+                && cursor_x < r.x + r.width as i32
+                && cursor_y < r.y + r.height as i32;
+            if inside {
+                return Some(it.id);
+            }
+        }
+    }
+    None
+}
+
 pub fn build_dock_menu_state(
     cfg: &DockConfig,
     vis: DockMenuVisibility,
     hovered_item_id: Option<u64>,
     hovered_is_separator: bool,
+    hovered_is_folder: bool,
     can_remove_dock: bool,
 ) -> DockMenuState {
     DockMenuState {
@@ -218,6 +244,7 @@ pub fn build_dock_menu_state(
         launch_animation_enabled: cfg.launch_animation_enabled,
         hovered_item_id,
         hovered_is_separator,
+        hovered_is_folder,
         show_settings_button: cfg.show_settings_button,
         can_remove_dock,
         menu_vis: vis,

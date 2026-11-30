@@ -8,23 +8,11 @@ use asrbox_mod_backup::{
     validate_github_branch, validate_github_repo, BackupMode, BACKUP_ZIP_CRED_TARGET,
     GITHUB_TOKEN_CRED_TARGET,
 };
-use asrbox_mod_settings::GitHubBackupView;
 use asrbox_platform_api::{GitHubFetchResult, LocalDateTime, ToolsPlatform};
 
 use crate::backup_ctl::BackupController;
 
 impl BackupController {
-    pub(crate) fn github_view(&self) -> GitHubBackupView {
-        GitHubBackupView {
-            repo: self.github_cfg.repo.clone(),
-            branch: self.github_cfg.branch.clone(),
-            include_in_backup: self.github_cfg.include_in_backup,
-            has_token: self.has_github_token,
-            busy: self.pending_github_op.is_some(),
-            last_status: self.github_cfg.last_status.clone(),
-        }
-    }
-
     pub(crate) fn set_encrypt_zip(&mut self, enabled: bool) {
         self.backup_cfg.encrypt_zip = enabled;
         let _ = save_backup_config(&self.backup_cfg_path, &self.backup_cfg);

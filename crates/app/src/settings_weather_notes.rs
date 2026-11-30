@@ -5,14 +5,14 @@ use asrbox_mod_debug::LogLevel;
 use asrbox_mod_settings::SettingsAction;
 use asrbox_mod_widgets::{
     load_notes_config, load_weather_config, normalize_forecast_days, save_notes_config,
-    save_weather_config, WeatherProvider, MAX_WEATHER_HEIGHT, MAX_WEATHER_WIDTH,
-    MIN_WEATHER_HEIGHT, MIN_WEATHER_WIDTH, YANDEX_WEATHER_CRED_TARGET,
+    save_weather_config, WeatherProvider, MAX_NOTES_FONT_PX, MAX_WEATHER_HEIGHT, MAX_WEATHER_WIDTH,
+    MIN_NOTES_FONT_PX, MIN_WEATHER_HEIGHT, MIN_WEATHER_WIDTH, YANDEX_WEATHER_CRED_TARGET,
 };
-use asrbox_platform_api::{DockPlatform, IconProvider, ToolsPlatform, WidgetPlatform};
+use asrbox_platform_api::{DockPlatform, ToolsPlatform, WidgetPlatform};
 
 use crate::AppController;
 
-impl<I: IconProvider> AppController<I> {
+impl AppController {
     pub(crate) fn apply_weather_setting<H: DockPlatform + WidgetPlatform + ToolsPlatform>(
         &mut self,
         host: &mut H,
@@ -147,6 +147,14 @@ impl<I: IconProvider> AppController<I> {
                 true
             }
             SettingsAction::ToggleNotesPane(idx) => cfg.toggle_pane(*idx),
+            SettingsAction::SetNotesDescriptionOnly(v) => {
+                cfg.description_only = *v;
+                true
+            }
+            SettingsAction::SetNotesFontSize(px) => {
+                cfg.font_size_px = (*px).clamp(MIN_NOTES_FONT_PX, MAX_NOTES_FONT_PX);
+                true
+            }
             _ => return false,
         };
         if changed && save_notes_config(&self.paths.notes_cfg, &cfg).is_ok() {

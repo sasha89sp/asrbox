@@ -6,6 +6,9 @@ pub const MIN_NOTES_HEIGHT: u32 = 320;
 pub const MAX_NOTES_HEIGHT: u32 = 1000;
 pub const DEFAULT_NOTES_WIDTH: u32 = 780;
 pub const DEFAULT_NOTES_HEIGHT: u32 = 520;
+pub const MIN_NOTES_FONT_PX: u16 = 10;
+pub const MAX_NOTES_FONT_PX: u16 = 28;
+pub const DEFAULT_NOTES_FONT_PX: u16 = 13;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotesWidgetConfig {
@@ -19,6 +22,8 @@ pub struct NotesWidgetConfig {
     pub show_folders_pane: bool,
     pub show_list_pane: bool,
     pub show_editor_pane: bool,
+    pub description_only: bool,
+    pub font_size_px: u16,
     pub active_folder_id: u64,
     pub active_note_id: u64,
 }
@@ -36,6 +41,8 @@ impl Default for NotesWidgetConfig {
             show_folders_pane: true,
             show_list_pane: true,
             show_editor_pane: true,
+            description_only: false,
+            font_size_px: DEFAULT_NOTES_FONT_PX,
             active_folder_id: 1,
             active_note_id: 10,
         }
@@ -73,6 +80,21 @@ impl NotesWidgetConfig {
             2 => self.show_editor_pane = !self.show_editor_pane,
             _ => return false,
         }
+        true
+    }
+
+    pub fn adjust_font_size(&mut self, delta: i16) -> bool {
+        let next = if delta == 0 {
+            DEFAULT_NOTES_FONT_PX
+        } else {
+            let cur = i32::from(self.font_size_px);
+            let target = cur.saturating_add(i32::from(delta));
+            target.clamp(i32::from(MIN_NOTES_FONT_PX), i32::from(MAX_NOTES_FONT_PX)) as u16
+        };
+        if next == self.font_size_px {
+            return false;
+        }
+        self.font_size_px = next;
         true
     }
 }
@@ -252,5 +274,18 @@ mod tests {
         assert!(!cfg.toggle_pane(2));
         assert!(cfg.show_editor_pane);
         assert_eq!(cfg.visible_pane_count(), 1);
+    }
+
+    #[test]
+    fn font_size_adjust_clamps_and_resets() {
+        let mut cfg = NotesWidgetConfig::default();
+        assert_eq!(cfg.font_size_px, DEFAULT_NOTES_FONT_PX);
+        assert!(cfg.adjust_font_size(20));
+        assert_eq!(cfg.font_size_px, MAX_NOTES_FONT_PX);
+        assert!(!cfg.adjust_font_size(1));
+        assert!(cfg.adjust_font_size(-50));
+        assert_eq!(cfg.font_size_px, MIN_NOTES_FONT_PX);
+        assert!(cfg.adjust_font_size(0));
+        assert_eq!(cfg.font_size_px, DEFAULT_NOTES_FONT_PX);
     }
 }

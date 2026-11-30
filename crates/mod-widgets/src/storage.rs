@@ -346,6 +346,54 @@ fn layer_to_str(layer: WidgetLayer) -> &'static str {
     }
 }
 
+pub const HEADER_HEIGHT: i32 = 50;
+const FILTER_HEIGHT: i32 = 36;
+const ROW_HEIGHT: i32 = 52;
+const FOOTER_HEIGHT: i32 = 38;
+
+pub fn widget_height(visible_rows: u8) -> u32 {
+    let rows = i32::from(visible_rows.clamp(3, 16));
+    (HEADER_HEIGHT + FILTER_HEIGHT + rows * ROW_HEIGHT + FOOTER_HEIGHT) as u32
+}
+
+pub fn rows_for_height(height: u32) -> u8 {
+    let chrome = HEADER_HEIGHT + FILTER_HEIGHT + FOOTER_HEIGHT;
+    let body = (height as i32 - chrome).max(ROW_HEIGHT * 3);
+    let rows = (body + ROW_HEIGHT / 2) / ROW_HEIGHT;
+    rows.clamp(3, 16) as u8
+}
+
+pub fn uncomment_calendar_sources(path: &Path) -> Result<usize, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read widgets.cfg: {e}"))?;
+    let mut cfg = parse_widget_config(&raw);
+    let mut added = 0usize;
+    for line in raw.trim_start_matches('\u{FEFF}').lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('#') && !trimmed.starts_with(';') {
+            continue;
+        }
+        let clean = trimmed.trim_start_matches(['#', ';', ' ', '\t']);
+        let Some((k, v)) = clean.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        if (key == "calendar" || key == "url") && !v.contains("...") {
+            let idx = cfg.sources.len().saturating_add(1);
+            if let Some(src) = parse_calendar_source(v.trim(), idx) {
+                if !cfg.sources.iter().any(|s| s.url == src.url) {
+                    cfg.sources.push(src);
+                    added += 1;
+                }
+            }
+        }
+    }
+    if added > 0 {
+        cfg.commented_calendar_hint = false;
+        save_widget_config(path, &cfg)?;
+    }
+    Ok(added)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

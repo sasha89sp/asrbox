@@ -4,8 +4,8 @@ use std::path::Path;
 use asrbox_platform_api::WidgetLayer;
 
 use crate::notes_model::{
-    FolderNode, NoteDocument, NotesDb, NotesWidgetConfig, TaskItem, MAX_NOTES_HEIGHT,
-    MAX_NOTES_WIDTH, MIN_NOTES_HEIGHT, MIN_NOTES_WIDTH,
+    FolderNode, NoteDocument, NotesDb, NotesWidgetConfig, TaskItem, MAX_NOTES_FONT_PX,
+    MAX_NOTES_HEIGHT, MAX_NOTES_WIDTH, MIN_NOTES_FONT_PX, MIN_NOTES_HEIGHT, MIN_NOTES_WIDTH,
 };
 use crate::storage::{MAX_OPACITY_PERCENT, MIN_OPACITY_PERCENT};
 
@@ -71,6 +71,12 @@ pub fn parse_notes_config(raw: &str) -> NotesWidgetConfig {
             "show_folders_pane" => cfg.show_folders_pane = b,
             "show_list_pane" => cfg.show_list_pane = b,
             "show_editor_pane" => cfg.show_editor_pane = b,
+            "description_only" => cfg.description_only = b,
+            "font_size_px" => {
+                if let Ok(n) = val.parse::<u16>() {
+                    cfg.font_size_px = n.clamp(MIN_NOTES_FONT_PX, MAX_NOTES_FONT_PX);
+                }
+            }
             "active_folder_id" => {
                 if let Ok(n) = val.parse() {
                     cfg.active_folder_id = n;
@@ -108,6 +114,8 @@ pub fn serialize_notes_config(cfg: &NotesWidgetConfig) -> String {
          show_folders_pane={}\n\
          show_list_pane={}\n\
          show_editor_pane={}\n\
+         description_only={}\n\
+         font_size_px={}\n\
          active_folder_id={}\n\
          active_note_id={}\n",
         f(cfg.visible),
@@ -119,6 +127,8 @@ pub fn serialize_notes_config(cfg: &NotesWidgetConfig) -> String {
         f(cfg.show_folders_pane),
         f(cfg.show_list_pane),
         f(cfg.show_editor_pane),
+        f(cfg.description_only),
+        cfg.font_size_px,
         cfg.active_folder_id,
         cfg.active_note_id,
     )
@@ -327,6 +337,8 @@ mod tests {
         let cfg = NotesWidgetConfig {
             visible: true,
             show_folders_pane: false,
+            description_only: true,
+            font_size_px: 18,
             ..NotesWidgetConfig::default()
         };
         assert_eq!(parse_notes_config(&serialize_notes_config(&cfg)), cfg);

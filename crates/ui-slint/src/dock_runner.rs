@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use asrbox_core::{decode_supervisor_cmd, SupervisorCmd, WorkerMsg};
 use asrbox_mod_about::AppPaths;
 use asrbox_mod_dock::{
-    cleanup_unused_shortcuts, default_label_for_path, load_docks_from_file,
+    cleanup_unused_folders, cleanup_unused_shortcuts, create_dock_folder, default_label_for_path,
+    folders_dir_for_config, import_shortcut_dir, is_shortcut_only_dir, load_docks_from_file,
     localize_existing_docks, localize_shortcut_path, save_docks_to_file, shortcuts_dir_for_config,
     DockConfig, DockId, DockItem, DockLabelMode,
 };
@@ -21,8 +22,8 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use crate::dock_icons::{is_folder_target, resolve_dock_target, DockIconCache};
 use crate::dock_view::{
     add_dock_config, apply_native_dock_action, build_dock_menu_state, compute_dock_item_anchor,
-    compute_dock_rect, edge_to_code, remove_dock_config, set_custom_icon_config, sync_dock_window,
-    toggle_dock_config,
+    compute_dock_rect, edge_to_code, hit_test_dock_item, remove_dock_config,
+    set_custom_icon_config, sync_dock_window, toggle_dock_config,
 };
 use crate::generated::ui::DockWindow;
 use crate::settings_state::apply_theme_to_window;
@@ -33,8 +34,9 @@ use crate::vibrancy::{
     DesktopWindowSpec,
 };
 use crate::win_os::{
-    activate_or_launch, emit_config_changed, emit_open_settings, emit_worker_log, emit_worker_msg,
-    hide_dock_tooltip, is_parent_alive, open_item_location, open_text_file, pick_icon_file,
+    activate_or_launch, cursor_screen_pos, emit_config_changed, emit_open_settings,
+    emit_worker_log, emit_worker_msg, hide_dock_tooltip, import_path_into_dock_folder,
+    is_parent_alive, open_item_location, open_text_file, pick_icon_file, pick_multi_files,
     primary_work_area, resolve_simple_lnk_exe, running_exe_names, show_dock_native_menu,
     show_dock_tooltip, show_folder_native_popup, virtual_screen_rect,
 };
@@ -60,6 +62,10 @@ impl DockHostState {
 
     fn shortcuts_dir(&self) -> PathBuf {
         shortcuts_dir_for_config(&self.paths.docks_cfg)
+    }
+
+    fn folders_dir(&self) -> PathBuf {
+        folders_dir_for_config(&self.paths.docks_cfg)
     }
 }
 
@@ -175,7 +181,9 @@ fn handle_supervisor_cmd(cmd: SupervisorCmd) {
             let ok = remove_dock_config(&mut s.configs, id);
             if ok {
                 let sc_dir = s.shortcuts_dir();
+                let f_dir = s.folders_dir();
                 cleanup_unused_shortcuts(&s.configs, &sc_dir);
+                cleanup_unused_folders(&s.configs, &f_dir);
             }
             ok
         }),
@@ -444,9 +452,26 @@ fn localize_docks_smart(configs: &mut [DockConfig], sc_dir: &Path) -> bool {
     localize_existing_docks(configs, sc_dir) || changed
 }
 
+fn drop_target_folder_at_cursor(s: &DockHostState, dock_id: DockId) -> Option<PathBuf> {
+    let cfg = s.configs.iter().find(|c| c.id == dock_id)?;
+    let win = s.windows.get(&dock_id)?;
+    let (wx, wy) = window_outer_pos(win.window())?;
+    let sf = winit_scale_factor(win.window());
+    let pt = cursor_screen_pos();
+    let hit_id = hit_test_dock_item(cfg, wx, wy, sf, pt.x, pt.y)?;
+    let it = cfg
+        .items
+        .iter()
+        .find(|i| i.id == hit_id && !i.is_separator())?;
+    let resolved = resolve_dock_target(&it.target, s.icons.base_dir());
+    is_folder_target(&resolved).then_some(resolved)
+}
+
 fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
     mutate_docks(|s| {
         let sc_dir = s.shortcuts_dir();
+        let f_dir = s.folders_dir();
+        let folder_hit = drop_target_folder_at_cursor(s, dock_id);
         let Some(cfg) = s.configs.iter_mut().find(|c| c.id == dock_id) else {
             return false;
         };
@@ -458,8 +483,18 @@ fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
             );
             return false;
         }
+        if let Some(folder_dir) = folder_hit {
+            if let Err(err) = import_path_into_dock_folder(&path, &folder_dir) {
+                emit_worker_log("ERROR", "dock", format!("Добавление в папку: {err}"));
+            }
+            return false;
+        }
         let orig_label = default_label_for_path(&path);
-        let target = localize_dock_path(&path, &sc_dir);
+        let target = if is_shortcut_only_dir(&path) {
+            import_shortcut_dir(&path, &f_dir).unwrap_or(path)
+        } else {
+            localize_dock_path(&path, &sc_dir)
+        };
         let next_id = cfg.next_item_id();
         DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
             item.label = orig_label;
@@ -512,11 +547,25 @@ fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
         let g = slot.borrow();
         let s = g.as_ref()?;
         let cfg = s.configs.iter().find(|c| c.id == dock_id)?;
+        let base_dir = s.icons.base_dir();
+        let hovered_is_folder = hovered.is_some_and(|hid| {
+            cfg.items
+                .iter()
+                .find(|i| i.id == hid && !i.is_separator())
+                .is_some_and(|i| is_folder_target(&resolve_dock_target(&i.target, base_dir)))
+        });
         let hwnd = s
             .windows
             .get(&dock_id)
             .map_or(0, |w| window_hwnd_raw(w.window()));
-        let menu_state = build_dock_menu_state(cfg, s.vis, hovered, is_sep, s.configs.len() > 1);
+        let menu_state = build_dock_menu_state(
+            cfg,
+            s.vis,
+            hovered,
+            is_sep,
+            hovered_is_folder,
+            s.configs.len() > 1,
+        );
         Some((hwnd, menu_state, s.appearance, s.paths.docks_cfg.clone()))
     });
     let Some((hwnd, menu_state, appearance, docks_cfg)) = ctx else {
@@ -525,10 +574,14 @@ fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
     let Ok(Some(action)) = show_dock_native_menu(hwnd, &menu_state, appearance) else {
         return;
     };
+    dispatch_dock_menu_action(dock_id, action, &docks_cfg);
+}
+
+fn dispatch_dock_menu_action(dock_id: DockId, action: DockMenuAction, docks_cfg: &Path) {
     match action {
         DockMenuAction::OpenSettings => emit_open_settings("dock"),
         DockMenuAction::OpenDockConfig => {
-            let _ = open_text_file(&docks_cfg);
+            let _ = open_text_file(docks_cfg);
         }
         DockMenuAction::ReloadDockConfig => reload_docks_from_disk(),
         DockMenuAction::AddNewDock => mutate_docks(|s| {
@@ -536,11 +589,15 @@ fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
             s.safe_mode = false;
             true
         }),
+        DockMenuAction::AddFolder => add_folder_to_dock(dock_id),
+        DockMenuAction::AddFilesToFolder(id) => add_files_to_dock_folder(dock_id, id),
         DockMenuAction::RemoveDock => mutate_docks(|s| {
             let ok = remove_dock_config(&mut s.configs, dock_id);
             if ok {
                 let sc_dir = s.shortcuts_dir();
+                let f_dir = s.folders_dir();
                 cleanup_unused_shortcuts(&s.configs, &sc_dir);
+                cleanup_unused_folders(&s.configs, &f_dir);
             }
             ok
         }),
@@ -563,10 +620,59 @@ fn handle_dock_context_menu(dock_id: DockId, item_id: i32, is_sep: bool) {
                     .is_some_and(|cfg| apply_native_dock_action(cfg, icons, other));
                 if ok && is_remove {
                     let sc_dir = s.shortcuts_dir();
+                    let f_dir = s.folders_dir();
                     cleanup_unused_shortcuts(&s.configs, &sc_dir);
+                    cleanup_unused_folders(&s.configs, &f_dir);
                 }
                 ok
             });
+        }
+    }
+}
+
+fn add_folder_to_dock(dock_id: DockId) {
+    mutate_docks(|s| {
+        let f_dir = s.folders_dir();
+        let Some(cfg) = s.configs.iter_mut().find(|c| c.id == dock_id) else {
+            return false;
+        };
+        if cfg.lock_items {
+            return false;
+        }
+        let Ok((label, dir)) = create_dock_folder(&f_dir) else {
+            emit_worker_log("ERROR", "dock", "Не удалось создать папку дока");
+            return false;
+        };
+        let next_id = cfg.next_item_id();
+        DockItem::from_dropped_path(next_id, dir).is_ok_and(|mut item| {
+            item.label = label;
+            cfg.items.push(item);
+            true
+        })
+    });
+}
+
+fn add_files_to_dock_folder(dock_id: DockId, item_id: u64) {
+    let target = DOCK_HOST.with(|slot| {
+        let g = slot.borrow();
+        let s = g.as_ref()?;
+        let cfg = s.configs.iter().find(|c| c.id == dock_id)?;
+        let item = cfg
+            .items
+            .iter()
+            .find(|i| i.id == item_id && !i.is_separator())?;
+        let p = resolve_dock_target(&item.target, s.icons.base_dir());
+        is_folder_target(&p).then_some(p)
+    });
+    let Some(folder_dir) = target else {
+        return;
+    };
+    let Ok(picked) = pick_multi_files() else {
+        return;
+    };
+    for p in picked {
+        if let Err(err) = import_path_into_dock_folder(&p, &folder_dir) {
+            emit_worker_log("ERROR", "dock", format!("Добавление в папку: {err}"));
         }
     }
 }
@@ -580,7 +686,9 @@ fn open_dock_item_folder(dock_id: DockId, item_id: u64) {
         Some(resolve_dock_target(&item.target, s.icons.base_dir()))
     });
     if let Some(p) = target {
-        let _ = open_item_location(&p);
+        thread::spawn(move || {
+            let _ = open_item_location(&p);
+        });
     }
 }
 

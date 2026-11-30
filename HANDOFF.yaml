@@ -1,16 +1,14 @@
 version: 0.2.0
-updated: 2026-11-29
-spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, DK-018, DK-019, ST-001, WG-022]
+updated: 2026-11-30
+spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, ST-001, WG-022, WG-024]
 atlas_updated: true
 last_session:
-  goal: "Исправить стартовый каскад доков, внешний Fluent-тултип (Вариант А), прямой резолв .lnk->.exe и иконки .url, статус и быстрое пробуждение программ из панели задач и трея, а также восстановление Заметок при повторном включении виджетов"
+  goal: "Добавить в Заметки режим «Только описание» и управление размером текста (10..28 px), а также удалить устаревшие Win32 UI-рендереры и --legacy-worker"
   done:
-    - "crates/ui-slint/src/dock_runner.rs: sync_all_docks перенесён внутрь event-loop через Timer::single_shot(1ms), reapply_live_dock_bounds (80/260 мс) повторно применяет слой/прозрачность/skip_taskbar/bounds — устранён каскадный старт доков"
-    - "crates/platform-windows/src/{dock_tooltip.rs,widget_text.rs,lib.rs} + crates/ui-slint/{ui/dock.slint,src/{win_os.rs,dock_view.rs,dock_runner.rs}}: внутриоконный широкий тултип заменён на внешний клик-сквозь Win32 Fluent-тултип рядом с иконкой"
-    - "crates/platform-windows/src/{icons_lnk.rs,icons.rs,lib.rs} + crates/ui-slint/src/{win_os.rs,dock_runner.rs} + crates/app/src/slint_dispatch_dock.rs: resolve_simple_lnk_exe сохраняет прямой путь к .exe (с исходным именем), сложные .lnk/.url остаются в data/shortcuts/, добавлен разбор IconFile/IconIndex для .url"
-    - "crates/platform-windows/src/running.rs + crates/ui-slint/src/{dock_icons.rs,dock_view.rs,dock_runner.rs}: индикатор запущенных приложений через TH32CS_SNAPPROCESS (трей + панель задач, explorer.exe только по окнам), кэш имён .exe, 3-ступенчатое пробуждение (вкл. скрытые трей-окна), асинхронный запуск в thread::spawn + обновление точки через 400 мс"
-    - "crates/app/src/inproc_widgets.rs: добавлено автоматическое восстановление окна Заметок при повторном включении модуля Виджетов (если notes.cfg visible = true)"
-    - "Обновлены crates/platform-windows/MAP.md, crates/ui-slint/MAP.md, CHANGELOG.md и HANDOFF.yaml"
+    - "Заметки (description_only + font_size_px 10..28 px): обновлены mod-widgets/src/{notes_model,notes_storage}.rs, mod-settings/src/actions.rs, app/src/{settings_weather_notes,slint_dispatch_tabs,selftest}.rs, ui-slint/ui/{notes,notes_editor,settings_widgets,settings}.slint и ui-slint/src/{notes_bridge,notes_view,settings_bridge,settings_state_tabs}.rs (кнопки шапки, Ctrl+Plus/Minus/0, ПКМ-меню и Настройки)"
+    - "Удалены устаревшие Win32 UI-рендереры и --legacy-worker (50 файлов): mod-widgets (11), mod-dock (6), mod-settings (19), platform-windows (7), app (7); обновлены lib.rs, labels.rs, window.rs, dock_win.rs, widget_win.rs, tools_win.rs, font_engine.rs, main.rs, worker.rs, supervisor.rs, worker_bus.rs, settings_*, slint_dispatch*, github_ctl.rs, dock_shortcuts.rs, tools.rs, worker_overlay.rs и selftest*.rs"
+    - "Сохранены без потерь: игровой оверлей (mod-overlay + worker_overlay), нативные Fluent ПКМ-меню, веерный попап папок, внешний тултип дока, трей, автооткрытие/восстановление Заметок и неизменные трейты platform-api"
+    - "Обновлены ATLAS.md, ARCHITECTURE.md, CHANGELOG.md, HANDOFF.yaml и MAP.md для mod-widgets, mod-dock, mod-settings, platform-windows, app и ui-slint"
   not_done:
     - "Прогон GitHub Actions (.github/workflows/ci.yml) на windows-latest и живая проверка на Windows 11"
   verified:
@@ -18,15 +16,18 @@ last_session:
     tests: false
     manual_run: false
 open_bugs: [BUG-003, BUG-004, BUG-005, BUG-006, BUG-007, BUG-008, BUG-009, BUG-010, BUG-011, BUG-012, BUG-013]
-next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, xtask atlas-check, тесты, размер .exe < 25 МБ и --selftest, затем проверить все 5 исправлений на Windows 11"
+next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check, размер .exe < 25 МБ и --selftest; затем проверить Заметки («Только описание», размер текста) и запуск без legacy-воркеров на Windows 11"
 touched_files:
-  - CHANGELOG.md, HANDOFF.yaml, crates/platform-windows/MAP.md, crates/ui-slint/MAP.md
-  - crates/platform-windows/src/{dock_tooltip.rs, widget_text.rs, icons_lnk.rs, icons.rs, running.rs, lib.rs}
-  - crates/ui-slint/src/{win_os.rs, dock_icons.rs, dock_view.rs, dock_runner.rs}
-  - crates/ui-slint/ui/dock.slint
-  - crates/app/src/{slint_dispatch_dock.rs, inproc_widgets.rs}
+  - ATLAS.md, ARCHITECTURE.md, CHANGELOG.md, HANDOFF.yaml
+  - crates/{mod-widgets,mod-dock,mod-settings,platform-windows,app,ui-slint}/MAP.md
+  - crates/mod-widgets/src/{lib,notes_model,notes_storage}.rs (удалены 11 legacy-файлов)
+  - crates/mod-dock/src/{lib,labels}.rs (удалены 6 legacy-файлов)
+  - crates/mod-settings/src/{lib,actions,tests}.rs (удалены 19 legacy-файлов)
+  - crates/platform-windows/src/{lib,window,dock_win,widget_win,tools_win,font_engine}.rs (удалены 7 legacy-файлов)
+  - crates/app/src/{main,worker,supervisor,worker_bus,settings_ctl,settings_general,settings_widgets,settings_weather_notes,slint_dispatch,slint_dispatch_dock,slint_dispatch_tabs,github_ctl,dock_shortcuts,tools,worker_overlay,selftest,selftest_tools}.rs (удалены 7 legacy-файлов)
+  - crates/ui-slint/{ui/notes.slint,ui/notes_editor.slint,ui/settings_widgets.slint,ui/settings.slint,src/notes_bridge.rs,src/notes_view.rs,src/settings_bridge.rs,src/settings_state_tabs.rs}
 warnings:
-  - "Сборка и тесты не запускались локально (отсутствует cargo); требуется прогон GitHub Actions windows-latest и живая проверка на Windows 11"
+  - "Сборка и тесты не запускались локально (отсутствует cargo); требуется прогон GitHub Actions windows-latest и ручная проверка на Windows 11"
 ideas:
   - "Адаптивный мобильный режим для окна Заметок"
   - "Глобальный хоткей показа/скрытия игрового оверлея"

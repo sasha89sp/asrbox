@@ -2,23 +2,11 @@
 
 #[cfg(windows)]
 mod backup_ctl;
-#[cfg(windows)]
-mod dock_drag;
-#[cfg(windows)]
-mod dock_events;
-#[cfg(windows)]
-mod dock_ops;
 mod dock_shortcuts;
 #[cfg(windows)]
-mod docks;
-#[cfg(windows)]
 mod github_ctl;
-#[cfg(windows)]
-mod inproc_widgets;
 mod selftest;
 mod selftest_tools;
-#[cfg(windows)]
-mod settings_combo;
 #[cfg(windows)]
 mod settings_ctl;
 #[cfg(windows)]
@@ -49,8 +37,6 @@ mod worker;
 mod worker_bus;
 #[cfg(windows)]
 mod worker_overlay;
-#[cfg(windows)]
-mod worker_widgets;
 
 use std::env;
 use std::process::ExitCode;
@@ -62,23 +48,17 @@ use asrbox_mod_about::AppPaths;
 #[cfg(windows)]
 use asrbox_mod_debug::{DebugHub, LogLevel};
 #[cfg(windows)]
-use asrbox_mod_dock::{to_dock_rect, Rect};
-#[cfg(windows)]
 use asrbox_mod_overlay::GameOverlay;
 #[cfg(windows)]
-use asrbox_mod_settings::{SettingsSnapshot, SettingsTab, SettingsUiState, WidgetSubTab};
-#[cfg(windows)]
-use asrbox_mod_widgets::{load_notes_config, CalendarWidget, SysMonitorWidget, WeatherWidget};
+use asrbox_mod_widgets::load_notes_config;
 #[cfg(windows)]
 use asrbox_platform_api::{
     load_appearance_config, load_menu_config, AppearanceConfig, ContextMenuConfig, DockPlatform,
-    IconProvider, PlatformEvent, ToolsPlatform, WidgetPlatform,
+    PixelRect, PlatformEvent, ToolsPlatform, WidgetPlatform,
 };
 
 #[cfg(windows)]
 use crate::backup_ctl::BackupController;
-#[cfg(windows)]
-use crate::docks::DockManager;
 #[cfg(windows)]
 use crate::slint_ui::SlintUiBridge;
 #[cfg(windows)]
@@ -108,14 +88,11 @@ fn main() -> ExitCode {
         .any(|a| matches!(a.as_str(), "--ui-settings" | "--ui-notes" | "--ui-tray"))
     {
         run_ui_process_mode(&args)
-    } else if let Some((worker_mod, legacy)) = parse_arg_value(&args, "--worker")
-        .map(|m| (m, false))
-        .or_else(|| parse_arg_value(&args, "--legacy-worker").map(|m| (m, true)))
-    {
+    } else if let Some(worker_mod) = parse_arg_value(&args, "--worker") {
         let ppid = parse_arg_value(&args, "--parent-pid")
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(0);
-        run_worker_mode(&worker_mod, ppid, safe_mode, legacy)
+        run_worker_mode(&worker_mod, ppid, safe_mode)
     } else {
         run_app(safe_mode, force_inproc)
     };
@@ -158,30 +135,16 @@ fn run_ui_process_mode(args: &[String]) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn run_worker_mode(
-    _module: &str,
-    _parent_pid: u32,
-    _safe_mode: bool,
-    _legacy: bool,
-) -> Result<(), String> {
+fn run_worker_mode(_module: &str, _parent_pid: u32, _safe_mode: bool) -> Result<(), String> {
     Err("asrbox workers run on Windows only".to_owned())
 }
 
 #[cfg(windows)]
-fn run_worker_mode(
-    module: &str,
-    parent_pid: u32,
-    safe_mode: bool,
-    legacy: bool,
-) -> Result<(), String> {
+fn run_worker_mode(module: &str, parent_pid: u32, safe_mode: bool) -> Result<(), String> {
     let paths = resolve_app_paths();
     install_crash_log_hook(&paths.logs_dir);
     let id = ModuleId::from_str_id(module).ok_or_else(|| format!("unknown worker: {module}"))?;
-    if legacy {
-        worker::run_legacy_worker(id, parent_pid, safe_mode)
-    } else {
-        worker::run_worker(id, parent_pid, safe_mode)
-    }
+    worker::run_worker(id, parent_pid, safe_mode)
 }
 
 #[cfg(not(windows))]
@@ -191,7 +154,7 @@ fn run_app(_safe_mode: bool, _force_inproc: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 fn run_app(safe_mode: bool, force_inproc: bool) -> Result<(), String> {
-    use asrbox_platform_windows::{SingleInstanceGuard, WindowsDockHost, WindowsIconProvider};
+    use asrbox_platform_windows::{SingleInstanceGuard, WindowsDockHost};
 
     let paths = resolve_app_paths();
     install_crash_log_hook(&paths.logs_dir);
@@ -200,7 +163,7 @@ fn run_app(safe_mode: bool, force_inproc: bool) -> Result<(), String> {
     };
     let tooltip = format!("asrbox v{APP_VERSION}");
     let mut host = WindowsDockHost::new(&tooltip)?;
-    let work_area = to_dock_rect(host.primary_work_area()?);
+    let work_area = host.primary_work_area()?;
     let mut modules_cfg =
         load_modules_config(&paths.data_dir.join("config").join("modules.cfg")).unwrap_or_default();
     if force_inproc {
@@ -216,7 +179,6 @@ fn run_app(safe_mode: bool, force_inproc: bool) -> Result<(), String> {
     let mut ctrl = AppController::new(
         paths,
         work_area,
-        WindowsIconProvider::new,
         modules_cfg,
         appearance,
         backup,
@@ -224,14 +186,6 @@ fn run_app(safe_mode: bool, force_inproc: bool) -> Result<(), String> {
         safe_mode,
     );
     ctrl.sync_runtime_modules(&mut host);
-    if !safe_mode
-        && ctrl.modules_cfg.widgets_enabled
-        && load_notes_config(&ctrl.paths.notes_cfg)
-            .map(|c| c.visible)
-            .unwrap_or(false)
-    {
-        let _ = ctrl.slint_ui.open_notes();
-    }
 
     host.run_event_loop(|platform, event| ctrl.handle_event(platform, event));
     ctrl.slint_ui.stop_all();
@@ -240,39 +194,28 @@ fn run_app(safe_mode: bool, force_inproc: bool) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-pub(crate) struct AppController<I: IconProvider> {
+pub(crate) struct AppController {
     pub(crate) paths: AppPaths,
-    pub(crate) work_area: Rect,
-    pub(crate) make_icons: fn() -> I,
+    pub(crate) work_area: PixelRect,
     pub(crate) modules_cfg: ModulesConfig,
     pub(crate) appearance: AppearanceConfig,
     pub(crate) menus_cfg: ContextMenuConfig,
     pub(crate) supervisor: ModuleSupervisor,
     pub(crate) slint_ui: SlintUiBridge,
     pub(crate) last_ui_status_msg: String,
-    pub(crate) docks: Option<DockManager<I>>,
-    pub(crate) calendar: Option<CalendarWidget>,
-    pub(crate) sysmon: Option<SysMonitorWidget>,
-    pub(crate) weather: Option<WeatherWidget>,
     pub(crate) overlay: Option<GameOverlay>,
     pub(crate) overlay_setup_mode: bool,
     pub(crate) backup: BackupController,
-    pub(crate) settings_ui: SettingsUiState,
-    pub(crate) cached_settings_snap: Option<SettingsSnapshot>,
-    pub(crate) last_settings_tab: Option<SettingsTab>,
-    pub(crate) last_widget_subtab: Option<WidgetSubTab>,
     pub(crate) diagnostics_monitor_enabled: bool,
     pub(crate) debug: DebugHub,
     pub(crate) safe_mode: bool,
 }
 
 #[cfg(windows)]
-impl<I: IconProvider> AppController<I> {
-    #[allow(clippy::too_many_arguments)]
+impl AppController {
     fn new(
         paths: AppPaths,
-        work_area: Rect,
-        make_icons: fn() -> I,
+        work_area: PixelRect,
         modules_cfg: ModulesConfig,
         appearance: AppearanceConfig,
         backup: BackupController,
@@ -283,30 +226,18 @@ impl<I: IconProvider> AppController<I> {
         let supervisor = ModuleSupervisor::new(host_hwnd_raw, safe_mode);
         let slint_ui = SlintUiBridge::new(host_hwnd_raw);
         let menus_cfg = load_menu_config(&paths.menus_cfg);
-        let mut settings_ui = SettingsUiState::default();
-        settings_ui.bind_ui_state_path(paths.settings_ui_cfg.clone());
-        settings_ui.set_palette_immediate(appearance.palette());
         Self {
             paths,
             work_area,
-            make_icons,
             modules_cfg,
             appearance,
             menus_cfg,
             supervisor,
             slint_ui,
             last_ui_status_msg: String::new(),
-            docks: None,
-            calendar: None,
-            sysmon: None,
-            weather: None,
             overlay: None,
             overlay_setup_mode: false,
             backup,
-            settings_ui,
-            cached_settings_snap: None,
-            last_settings_tab: None,
-            last_widget_subtab: None,
             diagnostics_monitor_enabled: true,
             debug,
             safe_mode,
@@ -320,28 +251,16 @@ impl<I: IconProvider> AppController<I> {
         for msg in self.supervisor.sync_with_config(&self.modules_cfg) {
             self.log_tagged(host, "app", msg);
         }
-        let pal = self.appearance.palette();
-        let want_inproc_dock =
-            self.modules_cfg.isolation == IsolationMode::InProc && self.modules_cfg.dock_enabled;
-        if want_inproc_dock && self.docks.is_none() {
-            if let Ok(mut dm) = DockManager::load(
-                self.paths.docks_cfg.clone(),
-                APP_VERSION,
-                self.work_area,
-                (self.make_icons)(),
-                host,
-            ) {
-                dm.palette = pal;
-                dm.menu_vis = self.menus_cfg.dock;
-                let _ = dm.sync_windows(host, self.safe_mode);
-                self.docks = Some(dm);
-            }
-        } else if !want_inproc_dock {
-            if let Some(mut dm) = self.docks.take() {
-                dm.destroy_all_windows(host);
-            }
+        if !self.modules_cfg.widgets_enabled {
+            self.slint_ui.close_notes();
+        } else if !self.safe_mode
+            && !self.slint_ui.is_notes_open()
+            && load_notes_config(&self.paths.notes_cfg)
+                .map(|c| c.visible)
+                .unwrap_or(false)
+        {
+            let _ = self.slint_ui.open_notes();
         }
-        self.sync_inproc_widgets(host, pal);
         self.sync_inproc_overlay(host);
     }
 
@@ -353,10 +272,6 @@ impl<I: IconProvider> AppController<I> {
         match ev {
             PlatformEvent::TrayContextMenu { screen_point } => self.on_tray(host, screen_point),
             PlatformEvent::SupervisorTick => self.poll_supervisor(host),
-            PlatformEvent::SettingsEvent(sev) => self.on_settings_event(host, sev),
-            PlatformEvent::DebugWindowTick => self.refresh_debug_ui(host),
-            PlatformEvent::DebugCommand(cmd) => self.on_debug_cmd(host, cmd),
-            PlatformEvent::AboutCommand(cmd) => self.on_about_cmd(host, cmd),
             PlatformEvent::WebDavDone(res) => {
                 let ok = res.ok;
                 let now = host.local_time_now();
@@ -373,27 +288,14 @@ impl<I: IconProvider> AppController<I> {
                 self.render_settings_ui(host);
             }
             PlatformEvent::DisplayChanged { work_area } => {
-                self.work_area = to_dock_rect(work_area);
-                if let Some(docks) = self.docks.as_mut() {
-                    docks.on_display(host, work_area);
-                }
+                self.work_area = work_area;
                 if let Some(ov) = self.overlay.as_mut() {
                     ov.on_display_changed(host, work_area);
                 }
             }
-            ev @ (PlatformEvent::PointerMove { .. }
-            | PlatformEvent::PointerLeave { .. }
-            | PlatformEvent::LeftButtonDown { .. }
-            | PlatformEvent::DockDragMove { .. }
-            | PlatformEvent::LeftButtonUp { .. }
-            | PlatformEvent::AnimationTick { .. }
-            | PlatformEvent::RunningPollTick
-            | PlatformEvent::DropFiles { .. }
-            | PlatformEvent::RightClick { .. }) => self.handle_dock_event(host, ev),
-            other => self.handle_widget_event(host, other),
-        }
-        if host.is_debug_window_open() && self.debug.take_dirty() {
-            self.refresh_debug_ui(host);
+            other => {
+                let _ = self.handle_overlay_inproc_event(host, &other);
+            }
         }
     }
 }
