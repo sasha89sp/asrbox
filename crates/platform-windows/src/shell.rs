@@ -153,10 +153,10 @@ unsafe fn run_folder_dialog(owner: HWND) -> Result<Option<PathBuf>, String> {
 pub(crate) fn launch_path(path: &Path) -> Result<(), String> {
     let raw = path.to_string_lossy();
     let trimmed = raw.trim();
-    if trimmed.starts_with("::{") || trimmed.to_ascii_lowercase().starts_with("shell:") {
-        if Command::new("explorer.exe").arg(trimmed).spawn().is_ok() {
-            return Ok(());
-        }
+    let is_virtual =
+        trimmed.starts_with("::{") || trimmed.to_ascii_lowercase().starts_with("shell:");
+    if is_virtual && Command::new("explorer.exe").arg(trimmed).spawn().is_ok() {
+        return Ok(());
     }
     let is_exe = path
         .extension()
