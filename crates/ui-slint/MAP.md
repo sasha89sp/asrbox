@@ -24,9 +24,10 @@
 | `src/widgets_sysmon.rs` | Контроллер `SysMonitorWindow`, фоновый `SysTelemetryCollector`, асинхронный запуск утилит (`taskmgr`/`ms-settings:display`/`perfmon`/`ncpa.cpl`), нативное Fluent ПКМ-меню |
 | `src/widgets_sysmon_view.rs` | Форматирование телеметрии CPU/GPU/ОЗУ/Дисков/Сети/Топ-5 для `SysMonitorWindow` |
 | `src/widgets_calendar.rs` | Контроллер `CalendarWindow`, кэш + WinHTTP `.ics`, фильтры периодов, нативное Fluent ПКМ-меню, 8-сторонний ресайз |
-| `src/dock_icons.rs` | Кэш 128px Windows-иконок RGBA -> `slint::Image`, кэш имён `.exe` (`resolve_cached_exe_name`) и резолв относительных путей |
-| `src/dock_runner.rs` | Хост `--worker dock`: создание окон внутри event-loop, внешние Fluent-тултипы, локализация `.lnk -> .exe` / `data/shortcuts/` / портативных папок `data/folders/`, drop 1 или нескольких файлов на папку дока, асинхронный запуск и «Открыть расположение», `drag_active_until` и нативные ПКМ-меню |
-| `src/dock_view.rs` | DPI-aware расчёт геометрии дока, координат плитки (`compute_dock_item_anchor`) и hit-test (`hit_test_dock_item`), 4 режима `DockLabelMode`, синхронизация модели, `build_dock_menu_state` и `apply_native_dock_action` |
+| `src/dock_icons.rs` | Кэш 128px Windows-иконок RGBA -> `slint::Image`, кэш имён `.exe` (`resolve_cached_exe_name`) и резолв портативных путей через `resolve_portable_path` |
+| `src/dock_drag.rs` | Логика drag-and-drop элементов дока: порог 6 px, расчёт индекса вставки (`compute_insert_index`), перемещение внутри/между панелями и зона удаления (> 36 px) |
+| `src/dock_runner.rs` | Хост `--worker dock`: окна в event-loop, автонормализация портативных путей, drag-and-drop перестановка/перенос/удаление иконок и папок, диалог переименования `DockRenameDialog`, внешние Fluent-тултипы, веерный попап папок с пользовательским именем, асинхронный запуск и ПКМ-меню |
+| `src/dock_view.rs` | DPI-aware расчёт геометрии дока (`compute_dock_size`, `compute_dock_rect`), координат плитки (`compute_dock_item_anchor`) и hit-test (`hit_test_dock_item`), 4 режима `DockLabelMode`, синхронизация модели, `build_dock_menu_state` и `apply_native_dock_action` |
 | `src/tray_runner.rs` | Фолбэк-хост `--ui-tray` для `TrayMenuWindow` с привязкой к work-area и автоскрытием |
 
 ## Файлы Slint (`ui/`)
@@ -36,5 +37,6 @@
 - `ui/settings*.slint` (`settings`, `settings_general`, `settings_dock`, `settings_widgets`, `settings_overlay`, `settings_tools`) — адаптивное окно Настроек (от `360 px`: Desktop `210 px` / Icon Rail `60 px` / Mobile Hamburger Drawer `☰`, 4 раздела; «Диагностика и логи» и «История версий» встроены в «Общие настройки -> Диагностика и О программе»).
 - `ui/notes.slint` — 3-колоночное окно Заметок и задач с нативным ПКМ-меню.
 - `ui/widget_{weather,sysmon,calendar}.slint` — 3 десктопных виджета с 8-сторонним ресайзом и вызовом нативного Win32 Fluent ПКМ-меню по отпусканию ПКМ.
-- `ui/dock.slint` — стеклянная док-панель с 4 режимами подписей (`0=IconsOnly`, `1=HoverTooltip`, `2=IconAndLabel`, `3=LabelsOnly`), постоянными рамками плиток (`icon-frame-px`), сигналами `hover-item` для внешнего Fluent-тултипа и вызовами нативного ПКМ-меню.
+- `ui/dock.slint` — стеклянная док-панель с 4 режимами подписей (`0..3`), рамками плиток (`icon-frame-px`), drag-and-drop перестановкой/переносом/удалением иконок и разделителей с акцентным индикатором вставки, сигналами `hover-item` и ПКМ-меню.
+- `ui/dock_rename.slint` — компактный безрамочный стеклянный диалог переименования папки или ярлыка прямо из ПКМ-меню док-панели (`Enter` — сохранить, `Esc` — отмена).
 - `ui/tray_menu.slint` — фолбэк-меню системного трея с векторными кнопками быстрого ряда.

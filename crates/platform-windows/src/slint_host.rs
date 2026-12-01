@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::app_icon::{apply_window_icon, large_app_icon, small_app_icon};
 use crate::dock_menu::show_dock_context_menu;
 use crate::fluent_menu::{fluent_menu_wnd_proc, show_fluent_menu};
-use crate::folder_popup::{folder_popup_wnd_proc, show_folder_popup};
+use crate::folder_popup::{folder_popup_wnd_proc, show_folder_popup_with_title};
 
 const GWLP_OWNER_INDEX: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(-8);
 
@@ -215,6 +215,7 @@ pub fn show_dock_native_menu(
 
 pub fn show_folder_native_popup(
     folder_path: &Path,
+    title: Option<&str>,
     appearance: AppearanceConfig,
 ) -> Result<Option<PathBuf>, String> {
     let hinstance = ensure_popup_classes_registered()?;
@@ -226,7 +227,7 @@ pub fn show_folder_native_popup(
         height: 48,
     };
     let palette = palette_from_appearance(appearance);
-    show_folder_popup(hinstance, folder_path, anchor, palette)
+    show_folder_popup_with_title(hinstance, folder_path, title, anchor, palette)
 }
 
 pub fn show_native_fluent_menu(

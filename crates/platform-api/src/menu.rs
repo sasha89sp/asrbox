@@ -75,6 +75,7 @@ pub enum DockMenuAction {
     ToggleFocusRunning,
     ToggleLaunchAnimation,
     OpenItemFolder(u64),
+    RenameItem(u64),
     ChooseItemIcon(u64),
     ResetItemIcon(u64),
     RemoveItem(u64),

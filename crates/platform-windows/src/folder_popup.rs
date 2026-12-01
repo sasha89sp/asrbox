@@ -56,15 +56,16 @@ thread_local! {
     static FOLDER_SESSION: RefCell<Option<FolderPopupSession>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn show_folder_popup(
+pub(crate) fn show_folder_popup_with_title(
     hinstance: HINSTANCE,
     folder_path: &Path,
+    title_override: Option<&str>,
     anchor_rect: PixelRect,
     palette: FluentPalette,
 ) -> Result<Option<PathBuf>, String> {
     loop {
         let (chosen, want_add) =
-            run_folder_popup_once(hinstance, folder_path, anchor_rect, palette)?;
+            run_folder_popup_once(hinstance, folder_path, title_override, anchor_rect, palette)?;
         if !want_add {
             return Ok(chosen);
         }
@@ -81,6 +82,7 @@ pub(crate) fn show_folder_popup(
 fn run_folder_popup_once(
     hinstance: HINSTANCE,
     folder_path: &Path,
+    title_override: Option<&str>,
     anchor_rect: PixelRect,
     palette: FluentPalette,
 ) -> Result<(Option<PathBuf>, bool), String> {
@@ -92,12 +94,18 @@ fn run_folder_popup_once(
         let _ = ReleaseCapture();
     }
     let entries = load_folder_entries(folder_path);
-    let title = folder_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| !s.trim().is_empty())
+    let title = title_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| folder_path.display().to_string());
+        .unwrap_or_else(|| {
+            folder_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| folder_path.display().to_string())
+        });
     let anchor_center = PixelPoint {
         x: anchor_rect.x + (anchor_rect.width as i32) / 2,
         y: anchor_rect.y + (anchor_rect.height as i32) / 2,

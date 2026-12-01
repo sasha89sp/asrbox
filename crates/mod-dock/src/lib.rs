@@ -1,5 +1,6 @@
 pub mod config;
 pub mod labels;
+pub mod portable;
 pub mod shortcuts;
 pub mod storage;
 
@@ -13,6 +14,9 @@ pub use config::{
     DRAG_HANDLE_SLOT_ID, MAX_DOCK_OPACITY, MIN_DOCK_OPACITY, SETTINGS_SLOT_ID,
 };
 pub use labels::{default_label_for_path, DockLabelMode};
+pub use portable::{
+    normalize_docks_portable_paths, portable_base_dir, resolve_portable_path, to_portable_path,
+};
 pub use shortcuts::{
     cleanup_unused_folders, cleanup_unused_shortcuts, create_dock_folder, folders_dir_for_config,
     import_shortcut_dir, is_inside_dir, is_shortcut_file, is_shortcut_only_dir,
@@ -101,6 +105,7 @@ pub fn apply_menu_action(
             cfg.show_settings_button = !cfg.show_settings_button;
         }
         DockMenuAction::OpenItemFolder(_)
+        | DockMenuAction::RenameItem(_)
         | DockMenuAction::AddFolder
         | DockMenuAction::AddFilesToFolder(_)
         | DockMenuAction::OpenSettings

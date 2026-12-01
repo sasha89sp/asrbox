@@ -8,7 +8,7 @@ use asrbox_platform_api::{
 use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
 
 use crate::dock_menu::show_dock_context_menu;
-use crate::folder_popup::show_folder_popup;
+use crate::folder_popup::show_folder_popup_with_title;
 use crate::font_engine::set_active_font_renderer;
 use crate::query_primary_work_area;
 use crate::running::{activate_or_launch_target, query_running_exe_names, resolve_target_exe_name};
@@ -113,7 +113,7 @@ impl DockPlatform for WindowsDockHost {
         folder_path: &Path,
         anchor_rect: PixelRect,
     ) -> Result<Option<PathBuf>, String> {
-        show_folder_popup(self.hinstance, folder_path, anchor_rect, self.theme)
+        show_folder_popup_with_title(self.hinstance, folder_path, None, anchor_rect, self.theme)
     }
 
     fn pick_icon_file(&mut self) -> Result<Option<PathBuf>, String> {

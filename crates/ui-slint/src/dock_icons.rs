@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use asrbox_mod_dock::{icon_request_for_item, DockItem, IconSource};
+use asrbox_mod_dock::{icon_request_for_item, resolve_portable_path, DockItem, IconSource};
 use asrbox_platform_api::IconRequest;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -76,15 +76,7 @@ impl DockIconCache {
 }
 
 pub fn resolve_dock_target(target: &Path, base_dir: &Path) -> PathBuf {
-    if target.is_absolute() || target.exists() {
-        return target.to_path_buf();
-    }
-    let joined = base_dir.join(target);
-    if joined.exists() {
-        joined
-    } else {
-        target.to_path_buf()
-    }
+    resolve_portable_path(target, base_dir)
 }
 
 pub fn is_folder_target(path: &Path) -> bool {

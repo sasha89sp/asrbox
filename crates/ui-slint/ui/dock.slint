@@ -66,12 +66,17 @@ component DockTile inherits Rectangle {
     in property <bool> hover-zoom: true;
     in property <bool> show-running-dot: true;
     in property <bool> launch-anim: true;
-    callback launched(int);
+    in property <bool> is-dragging: false;
+    callback drag-started(int);
+    callback drag-moved(int);
+    callback drag-ended(int);
+    callback drag-canceled();
     callback right-clicked(int, bool);
     callback hovered(string);
     callback unhovered();
 
     private property <bool> bouncing: false;
+    private property <bool> lmb-down: false;
     private property <bool> show-frame: root.icon-frame-px > 0px;
     private property <length> tile-span: root.icon-size + root.icon-frame-px * 2;
 
@@ -81,6 +86,7 @@ component DockTile inherits Rectangle {
     height: root.label-mode == 3
         ? 30px
         : (root.label-mode == 2 ? (root.tile-span + 18px) : root.tile-span);
+    opacity: root.is-dragging ? 0.34 : 1.0;
     border-radius: root.label-mode == 3 ? 8px : Math.clamp(root.icon-size * 0.22, 8px, 14px);
     background: ta.pressed
         ? Theme.press-bg
@@ -106,21 +112,37 @@ component DockTile inherits Rectangle {
                 root.unhovered();
             }
         }
+        moved => {
+            if (self.pressed && root.lmb-down) {
+                root.drag-moved(root.item.id);
+            }
+        }
         pointer-event(ev) => {
-            if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+            if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down && root.lmb-down) {
+                root.lmb-down = false;
+                root.bouncing = false;
+                root.drag-canceled();
+            } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
                 root.unhovered();
                 root.right-clicked(root.item.id, root.item.is-separator);
             } else if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
                 root.unhovered();
+                root.lmb-down = true;
                 if (root.launch-anim) {
                     root.bouncing = true;
                 }
+                root.drag-started(root.item.id);
             } else if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) {
-                root.bouncing = false;
-                root.launched(root.item.id);
+                if (root.lmb-down) {
+                    root.lmb-down = false;
+                    root.bouncing = false;
+                    root.drag-ended(root.item.id);
+                }
             } else if (ev.kind == PointerEventKind.cancel) {
+                root.lmb-down = false;
                 root.bouncing = false;
                 root.unhovered();
+                root.drag-canceled();
             }
         }
     }
@@ -156,11 +178,11 @@ component DockTile inherits Rectangle {
                 background: transparent;
 
                 if (root.item.has-icon) : Image {
-                    width: (ta.has-hover && root.hover-zoom) ? root.icon-size * 1.08 : root.icon-size * 0.90;
-                    height: (ta.has-hover && root.hover-zoom) ? root.icon-size * 1.08 : root.icon-size * 0.90;
+                    width: (ta.has-hover && root.hover-zoom && !root.is-dragging) ? root.icon-size * 1.08 : root.icon-size * 0.90;
+                    height: (ta.has-hover && root.hover-zoom && !root.is-dragging) ? root.icon-size * 1.08 : root.icon-size * 0.90;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2
-                        + (root.bouncing ? -4px : (ta.has-hover && root.hover-zoom ? -2px : 0px));
+                        + (root.bouncing ? -4px : (ta.has-hover && root.hover-zoom && !root.is-dragging ? -2px : 0px));
                     source: root.item.icon-img;
                     image-fit: contain;
                     animate width, height, y { duration: 120ms; easing: ease-out; }
@@ -171,7 +193,7 @@ component DockTile inherits Rectangle {
                     size: root.icon-size * 0.88;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2
-                        + (root.bouncing ? -4px : (ta.has-hover && root.hover-zoom ? -2px : 0px));
+                        + (root.bouncing ? -4px : (ta.has-hover && root.hover-zoom && !root.is-dragging ? -2px : 0px));
                 }
             }
         }
@@ -186,7 +208,6 @@ component DockTile inherits Rectangle {
         }
     }
 
-    // Running-app indicator bar
     if (root.show-running-dot && root.item.is-running) : Rectangle {
         x: (parent.width - 12px) / 2;
         y: parent.height - 4px;
@@ -194,6 +215,69 @@ component DockTile inherits Rectangle {
         height: 3px;
         border-radius: 1.5px;
         background: Theme.accent;
+    }
+}
+
+component DockSeparatorSlot inherits Rectangle {
+    in property <int> item-id: 0;
+    in property <bool> horizontal: true;
+    in property <length> icon-size: 44px;
+    in property <bool> is-dragging: false;
+    callback drag-started(int);
+    callback drag-moved(int);
+    callback drag-ended(int);
+    callback drag-canceled();
+    callback right-clicked(int);
+
+    private property <bool> lmb-down: false;
+
+    opacity: root.is-dragging ? 0.34 : 1.0;
+    background: transparent;
+
+    if (root.horizontal) : Rectangle {
+        x: 4px;
+        y: (parent.height - Math.min(root.icon-size * 0.65, parent.height - 8px)) / 2;
+        width: 2px;
+        height: Math.min(root.icon-size * 0.65, parent.height - 8px);
+        border-radius: 1px;
+        background: sep-ta.has-hover ? Theme.accent : Theme.border-strong;
+    }
+
+    if (!root.horizontal) : Rectangle {
+        x: (parent.width - Math.min(root.icon-size * 0.65, parent.width - 12px)) / 2;
+        y: 4px;
+        width: Math.min(root.icon-size * 0.65, parent.width - 12px);
+        height: 2px;
+        border-radius: 1px;
+        background: sep-ta.has-hover ? Theme.accent : Theme.border-strong;
+    }
+
+    sep-ta := TouchArea {
+        mouse-cursor: grab;
+        moved => {
+            if (self.pressed && root.lmb-down) {
+                root.drag-moved(root.item-id);
+            }
+        }
+        pointer-event(ev) => {
+            if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down && root.lmb-down) {
+                root.lmb-down = false;
+                root.drag-canceled();
+            } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                root.right-clicked(root.item-id);
+            } else if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                root.lmb-down = true;
+                root.drag-started(root.item-id);
+            } else if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) {
+                if (root.lmb-down) {
+                    root.lmb-down = false;
+                    root.drag-ended(root.item-id);
+                }
+            } else if (ev.kind == PointerEventKind.cancel) {
+                root.lmb-down = false;
+                root.drag-canceled();
+            }
+        }
     }
 }
 
@@ -227,10 +311,15 @@ export component DockWindow inherits Window {
     in property <bool> launch-anim: true;
     in property <bool> show-settings-button: true;
     in property <bool> can-remove-dock: false;
+    in property <int> dragging-item-id: -1;
+    in property <int> drop-indicator-index: -1;
     in property <[SlintDockIconRow]> items: [];
 
     callback drag-window();
-    callback launch-item(int);
+    callback item-drag-start(int, bool);
+    callback item-drag-move(int);
+    callback item-drag-end(int);
+    callback item-drag-cancel();
     callback open-settings();
     callback open-context-menu(int, bool);
     callback hover-item(int, string);
@@ -246,240 +335,302 @@ export component DockWindow inherits Window {
     private property <length> settings-span: root.label-mode == 3 ? 30px : root.tile-span;
     private property <length> tile-radius: root.label-mode == 3 ? 8px : Math.clamp(root.icon-size * 0.22, 8px, 14px);
 
-    Rectangle {
+    FocusScope {
         width: 100%;
         height: 100%;
-        border-radius: 8px;
-        background: Theme.window-bg;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        clip: true;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape && root.dragging-item-id >= 0) {
+                root.item-drag-cancel();
+                return EventResult.accept;
+            }
+            EventResult.reject
+        }
 
-        // Top specular glass highlight
         Rectangle {
-            y: 0px;
-            width: 100%;
-            height: 1px;
-            background: Theme.top-shine;
-        }
-
-        // Background drag (when unlocked) + right-click native unclipped menu
-        TouchArea {
-            pointer-event(ev) => {
-                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down && !root.locked) {
-                    root.drag-window();
-                } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                    root.open-context-menu(-1, false);
-                }
-            }
-        }
-
-        // Horizontal capsule layout
-        if (root.is-horizontal) : HorizontalLayout {
-            x: 0px;
-            y: 0px;
             width: 100%;
             height: 100%;
-            padding: root.dock-padding;
-            spacing: root.item-spacing;
-            alignment: center;
+            border-radius: 8px;
+            background: Theme.window-bg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            clip: true;
 
-            if (!root.locked) : Rectangle {
-                width: 16px;
-                height: root.tile-h;
-                border-radius: 6px;
-                background: drag-ta.has-hover ? Theme.hover-bg : transparent;
+            Rectangle {
+                y: 0px;
+                width: 100%;
+                height: 1px;
+                background: Theme.top-shine;
+            }
 
-                DockDragGrip {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    vertical-dots: true;
-                    dot-color: drag-ta.has-hover ? Theme.text-primary : Theme.text-muted;
-                }
-
-                drag-ta := TouchArea {
-                    mouse-cursor: grab;
-                    pointer-event(ev) => {
-                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
-                            root.drag-window();
-                        } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                            root.open-context-menu(-1, false);
-                        }
+            TouchArea {
+                pointer-event(ev) => {
+                    if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down && !root.locked) {
+                        root.drag-window();
+                    } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                        root.open-context-menu(-1, false);
                     }
                 }
             }
 
-            for it in root.items : Rectangle {
-                width: it.is-separator ? 10px : root.tile-w;
-                height: root.tile-h;
-                background: transparent;
+            // Horizontal capsule layout
+            if (root.is-horizontal) : HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                padding: root.dock-padding;
+                spacing: root.item-spacing;
+                alignment: center;
 
-                if (it.is-separator) : Rectangle {
-                    x: 4px;
-                    y: (parent.height - Math.min(root.icon-size * 0.65, root.tile-h - 8px)) / 2;
-                    width: 2px;
-                    height: Math.min(root.icon-size * 0.65, root.tile-h - 8px);
-                    border-radius: 1px;
-                    background: Theme.border-strong;
+                if (!root.locked) : Rectangle {
+                    width: 16px;
+                    height: root.tile-h;
+                    border-radius: 6px;
+                    background: drag-ta.has-hover ? Theme.hover-bg : transparent;
 
-                    TouchArea {
+                    DockDragGrip {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        vertical-dots: true;
+                        dot-color: drag-ta.has-hover ? Theme.text-primary : Theme.text-muted;
+                    }
+
+                    drag-ta := TouchArea {
+                        mouse-cursor: grab;
                         pointer-event(ev) => {
-                            if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                                root.open-context-menu(it.id, true);
+                            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                                root.drag-window();
+                            } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                                root.open-context-menu(-1, false);
                             }
                         }
                     }
                 }
 
-                if (!it.is-separator) : DockTile {
-                    item: it;
-                    icon-size: root.icon-size;
-                    icon-frame-px: root.icon-frame-px;
-                    label-mode: root.label-mode;
-                    hover-zoom: root.hover-zoom;
-                    show-running-dot: root.show-running-dot;
-                    launch-anim: root.launch-anim;
-                    launched(id) => { root.launch-item(id); }
-                    hovered(lbl) => { root.hover-item(it.id, lbl); }
-                    unhovered => { root.hover-item(-1, ""); }
-                    right-clicked(id, sep) => { root.open-context-menu(id, sep); }
-                }
-            }
-
-            if (root.show-settings-button) : Rectangle {
-                width: root.settings-span;
-                height: root.settings-span;
-                border-radius: root.tile-radius;
-                background: set-ta.has-hover
-                    ? Theme.hover-bg
-                    : (root.show-frame
-                        ? (Theme.dark-mode ? rgba(255, 255, 255, 0.065) : rgba(255, 255, 255, 0.52))
-                        : transparent);
-                border-width: 1px;
-                border-color: set-ta.has-hover
-                    ? Theme.border-strong
-                    : (root.show-frame
-                        ? (Theme.dark-mode ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.14))
-                        : transparent);
-
-                AsrGlassLogo {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    size: root.label-mode == 3 ? 20px : root.icon-size * 0.88;
+                if (root.items.length == 0 && root.drop-indicator-index == 0) : Rectangle {
+                    width: 3px;
+                    height: root.tile-h - 8px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
                 }
 
-                set-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-settings(); }
-                    pointer-event(ev) => {
-                        if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                            root.open-context-menu(-1, false);
-                        }
+                for it[idx] in root.items : Rectangle {
+                    width: it.is-separator ? 10px : root.tile-w;
+                    height: root.tile-h;
+                    background: transparent;
+
+                    if (it.is-separator) : DockSeparatorSlot {
+                        width: 100%;
+                        height: 100%;
+                        item-id: it.id;
+                        horizontal: true;
+                        icon-size: root.icon-size;
+                        is-dragging: it.id == root.dragging-item-id;
+                        drag-started(id) => { root.item-drag-start(id, true); }
+                        drag-moved(id) => { root.item-drag-move(id); }
+                        drag-ended(id) => { root.item-drag-end(id); }
+                        drag-canceled => { root.item-drag-cancel(); }
+                        right-clicked(id) => { root.open-context-menu(id, true); }
+                    }
+
+                    if (!it.is-separator) : DockTile {
+                        item: it;
+                        icon-size: root.icon-size;
+                        icon-frame-px: root.icon-frame-px;
+                        label-mode: root.label-mode;
+                        hover-zoom: root.hover-zoom;
+                        show-running-dot: root.show-running-dot;
+                        launch-anim: root.launch-anim;
+                        is-dragging: it.id == root.dragging-item-id;
+                        drag-started(id) => { root.item-drag-start(id, false); }
+                        drag-moved(id) => { root.item-drag-move(id); }
+                        drag-ended(id) => { root.item-drag-end(id); }
+                        drag-canceled => { root.item-drag-cancel(); }
+                        hovered(lbl) => { root.hover-item(it.id, lbl); }
+                        unhovered => { root.hover-item(-1, ""); }
+                        right-clicked(id, sep) => { root.open-context-menu(id, sep); }
+                    }
+
+                    if (root.drop-indicator-index == idx) : Rectangle {
+                        x: -4px;
+                        y: 4px;
+                        width: 3px;
+                        height: parent.height - 8px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+
+                    if (idx == root.items.length - 1 && root.drop-indicator-index == root.items.length) : Rectangle {
+                        x: parent.width + 1px;
+                        y: 4px;
+                        width: 3px;
+                        height: parent.height - 8px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
                     }
                 }
-            }
-        }
 
-        // Vertical capsule layout
-        if (!root.is-horizontal) : VerticalLayout {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 100%;
-            padding: root.dock-padding;
-            spacing: root.item-spacing;
-            alignment: center;
+                if (root.show-settings-button) : Rectangle {
+                    width: root.settings-span;
+                    height: root.settings-span;
+                    border-radius: root.tile-radius;
+                    background: set-ta.has-hover
+                        ? Theme.hover-bg
+                        : (root.show-frame
+                            ? (Theme.dark-mode ? rgba(255, 255, 255, 0.065) : rgba(255, 255, 255, 0.52))
+                            : transparent);
+                    border-width: 1px;
+                    border-color: set-ta.has-hover
+                        ? Theme.border-strong
+                        : (root.show-frame
+                            ? (Theme.dark-mode ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.14))
+                            : transparent);
 
-            if (!root.locked) : Rectangle {
-                width: root.tile-w;
-                height: 16px;
-                border-radius: 6px;
-                background: vdrag-ta.has-hover ? Theme.hover-bg : transparent;
-
-                DockDragGrip {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    vertical-dots: false;
-                    dot-color: vdrag-ta.has-hover ? Theme.text-primary : Theme.text-muted;
-                }
-
-                vdrag-ta := TouchArea {
-                    mouse-cursor: grab;
-                    pointer-event(ev) => {
-                        if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
-                            root.drag-window();
-                        } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                            root.open-context-menu(-1, false);
-                        }
+                    AsrGlassLogo {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: root.label-mode == 3 ? 20px : root.icon-size * 0.88;
                     }
-                }
-            }
 
-            for it in root.items : Rectangle {
-                width: root.tile-w;
-                height: it.is-separator ? 10px : root.tile-h;
-                background: transparent;
-
-                if (it.is-separator) : Rectangle {
-                    x: (parent.width - Math.min(root.icon-size * 0.65, root.tile-w - 12px)) / 2;
-                    y: 4px;
-                    width: Math.min(root.icon-size * 0.65, root.tile-w - 12px);
-                    height: 2px;
-                    border-radius: 1px;
-                    background: Theme.border-strong;
-
-                    TouchArea {
+                    set-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-settings(); }
                         pointer-event(ev) => {
                             if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                                root.open-context-menu(it.id, true);
+                                root.open-context-menu(-1, false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Vertical capsule layout
+            if (!root.is-horizontal) : VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                padding: root.dock-padding;
+                spacing: root.item-spacing;
+                alignment: center;
+
+                if (!root.locked) : Rectangle {
+                    width: root.tile-w;
+                    height: 16px;
+                    border-radius: 6px;
+                    background: vdrag-ta.has-hover ? Theme.hover-bg : transparent;
+
+                    DockDragGrip {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        vertical-dots: false;
+                        dot-color: vdrag-ta.has-hover ? Theme.text-primary : Theme.text-muted;
+                    }
+
+                    vdrag-ta := TouchArea {
+                        mouse-cursor: grab;
+                        pointer-event(ev) => {
+                            if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                                root.drag-window();
+                            } else if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                                root.open-context-menu(-1, false);
                             }
                         }
                     }
                 }
 
-                if (!it.is-separator) : DockTile {
-                    item: it;
-                    icon-size: root.icon-size;
-                    icon-frame-px: root.icon-frame-px;
-                    label-mode: root.label-mode;
-                    hover-zoom: root.hover-zoom;
-                    show-running-dot: root.show-running-dot;
-                    launch-anim: root.launch-anim;
-                    launched(id) => { root.launch-item(id); }
-                    hovered(lbl) => { root.hover-item(it.id, lbl); }
-                    unhovered => { root.hover-item(-1, ""); }
-                    right-clicked(id, sep) => { root.open-context-menu(id, sep); }
-                }
-            }
-
-            if (root.show-settings-button) : Rectangle {
-                width: root.settings-span;
-                height: root.settings-span;
-                border-radius: root.tile-radius;
-                background: vset-ta.has-hover
-                    ? Theme.hover-bg
-                    : (root.show-frame
-                        ? (Theme.dark-mode ? rgba(255, 255, 255, 0.065) : rgba(255, 255, 255, 0.52))
-                        : transparent);
-                border-width: 1px;
-                border-color: vset-ta.has-hover
-                    ? Theme.border-strong
-                    : (root.show-frame
-                        ? (Theme.dark-mode ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.14))
-                        : transparent);
-
-                AsrGlassLogo {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    size: root.label-mode == 3 ? 20px : root.icon-size * 0.88;
+                if (root.items.length == 0 && root.drop-indicator-index == 0) : Rectangle {
+                    width: root.tile-w - 8px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
                 }
 
-                vset-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-settings(); }
-                    pointer-event(ev) => {
-                        if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
-                            root.open-context-menu(-1, false);
+                for it[idx] in root.items : Rectangle {
+                    width: root.tile-w;
+                    height: it.is-separator ? 10px : root.tile-h;
+                    background: transparent;
+
+                    if (it.is-separator) : DockSeparatorSlot {
+                        width: 100%;
+                        height: 100%;
+                        item-id: it.id;
+                        horizontal: false;
+                        icon-size: root.icon-size;
+                        is-dragging: it.id == root.dragging-item-id;
+                        drag-started(id) => { root.item-drag-start(id, true); }
+                        drag-moved(id) => { root.item-drag-move(id); }
+                        drag-ended(id) => { root.item-drag-end(id); }
+                        drag-canceled => { root.item-drag-cancel(); }
+                        right-clicked(id) => { root.open-context-menu(id, true); }
+                    }
+
+                    if (!it.is-separator) : DockTile {
+                        item: it;
+                        icon-size: root.icon-size;
+                        icon-frame-px: root.icon-frame-px;
+                        label-mode: root.label-mode;
+                        hover-zoom: root.hover-zoom;
+                        show-running-dot: root.show-running-dot;
+                        launch-anim: root.launch-anim;
+                        is-dragging: it.id == root.dragging-item-id;
+                        drag-started(id) => { root.item-drag-start(id, false); }
+                        drag-moved(id) => { root.item-drag-move(id); }
+                        drag-ended(id) => { root.item-drag-end(id); }
+                        drag-canceled => { root.item-drag-cancel(); }
+                        hovered(lbl) => { root.hover-item(it.id, lbl); }
+                        unhovered => { root.hover-item(-1, ""); }
+                        right-clicked(id, sep) => { root.open-context-menu(id, sep); }
+                    }
+
+                    if (root.drop-indicator-index == idx) : Rectangle {
+                        x: 4px;
+                        y: -4px;
+                        width: parent.width - 8px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+
+                    if (idx == root.items.length - 1 && root.drop-indicator-index == root.items.length) : Rectangle {
+                        x: 4px;
+                        y: parent.height + 1px;
+                        width: parent.width - 8px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+                }
+
+                if (root.show-settings-button) : Rectangle {
+                    width: root.settings-span;
+                    height: root.settings-span;
+                    border-radius: root.tile-radius;
+                    background: vset-ta.has-hover
+                        ? Theme.hover-bg
+                        : (root.show-frame
+                            ? (Theme.dark-mode ? rgba(255, 255, 255, 0.065) : rgba(255, 255, 255, 0.52))
+                            : transparent);
+                    border-width: 1px;
+                    border-color: vset-ta.has-hover
+                        ? Theme.border-strong
+                        : (root.show-frame
+                            ? (Theme.dark-mode ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.14))
+                            : transparent);
+
+                    AsrGlassLogo {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: root.label-mode == 3 ? 20px : root.icon-size * 0.88;
+                    }
+
+                    vset-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-settings(); }
+                        pointer-event(ev) => {
+                            if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
+                                root.open-context-menu(-1, false);
+                            }
                         }
                     }
                 }

@@ -6,7 +6,7 @@ use asrbox_core::ModuleId;
 use asrbox_mod_debug::LogLevel;
 use asrbox_mod_dock::{
     folders_dir_for_config, import_shortcut_dir, is_shortcut_only_dir, load_docks_from_file,
-    save_docks_to_file, DockConfig, DockItem,
+    portable_base_dir, save_docks_to_file, to_portable_path, DockConfig, DockItem,
 };
 use asrbox_mod_settings::SettingsAction;
 use asrbox_platform_api::{DockPlatform, ToolsPlatform, WidgetPlatform};
@@ -119,16 +119,18 @@ impl AppController {
         }
         let sc_dir = shortcuts_dir_for_config(&self.paths.docks_cfg);
         let f_dir = folders_dir_for_config(&self.paths.docks_cfg);
+        let base_dir = portable_base_dir(&self.paths.docks_cfg);
         let mut added = 0usize;
         if let Some(c) = cfgs.iter_mut().find(|d| d.id == id) {
             for p in picked {
                 let orig_label = asrbox_mod_dock::default_label_for_path(&p);
-                let target = if is_shortcut_only_dir(&p) {
+                let raw_target = if is_shortcut_only_dir(&p) {
                     import_shortcut_dir(&p, &f_dir).unwrap_or(p)
                 } else {
                     resolve_simple_lnk_exe(&p)
                         .unwrap_or_else(|| localize_shortcut_path(&p, &sc_dir))
                 };
+                let target = to_portable_path(&raw_target, &base_dir);
                 let nid = c.next_item_id();
                 if let Ok(mut item) = DockItem::from_dropped_path(nid, target) {
                     item.label = orig_label;

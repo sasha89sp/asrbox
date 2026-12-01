@@ -3,8 +3,9 @@
 use asrbox_core::{ModuleId, SupervisorCmd};
 use asrbox_mod_debug::LogLevel;
 use asrbox_mod_dock::{
-    default_label_for_path, load_docks_from_file, save_docks_to_file, DockConfig, DockEdge,
-    DockItem, DockLabelMode,
+    cleanup_unused_folders, default_label_for_path, folders_dir_for_config, load_docks_from_file,
+    portable_base_dir, resolve_portable_path, save_docks_to_file, to_portable_path, DockConfig,
+    DockEdge, DockItem, DockLabelMode,
 };
 use asrbox_mod_settings::SettingsAction;
 use asrbox_mod_widgets::{
@@ -222,7 +223,9 @@ impl AppController {
                         .and_then(|c| c.items.iter().find(|i| i.id == *item_id))
                         .map(|i| i.target.clone())
                     {
-                        let _ = DockPlatform::open_item_location(host, &target);
+                        let base = portable_base_dir(&self.paths.docks_cfg);
+                        let resolved = resolve_portable_path(&target, &base);
+                        let _ = DockPlatform::open_item_location(host, &resolved);
                     }
                 }
                 return true;
@@ -273,10 +276,12 @@ impl AppController {
                     false
                 } else {
                     let sc_dir = shortcuts_dir_for_config(&self.paths.docks_cfg);
+                    let base = portable_base_dir(&self.paths.docks_cfg);
                     let mut added = false;
                     edit_dock(&mut cfgs, dock_id, |c| {
                         for p in picked {
-                            let target = localize_shortcut_path(&p, &sc_dir);
+                            let target =
+                                to_portable_path(&localize_shortcut_path(&p, &sc_dir), &base);
                             let nid = c.next_item_id();
                             if let Ok(item) = DockItem::from_dropped_path(nid, target) {
                                 c.items.push(item);
@@ -306,8 +311,10 @@ impl AppController {
                 action,
                 SettingsAction::RemoveDock(_) | SettingsAction::RemoveDockItem { .. }
             ) {
-                let dir = shortcuts_dir_for_config(&self.paths.docks_cfg);
-                cleanup_unused_shortcuts(&cfgs, &dir);
+                let sc_dir = shortcuts_dir_for_config(&self.paths.docks_cfg);
+                let f_dir = folders_dir_for_config(&self.paths.docks_cfg);
+                cleanup_unused_shortcuts(&cfgs, &sc_dir);
+                cleanup_unused_folders(&cfgs, &f_dir);
             }
             self.reload_module_config(host, ModuleId::Dock);
         }

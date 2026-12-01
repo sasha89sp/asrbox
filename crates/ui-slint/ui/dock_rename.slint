@@ -1,0 +1,105 @@
+import { Theme } from "theme.slint";
+import { GlassButton } from "components/controls.slint";
+
+export component DockRenameDialog inherits Window {
+    title: "asrbox — Переименование";
+    no-frame: true;
+    background: transparent;
+    width: 316px;
+    height: 122px;
+    preferred-width: 316px;
+    preferred-height: 122px;
+    forward-focus: ti;
+
+    in property <string> dialog-title: "Переименовать";
+    in-out property <string> value: "";
+
+    callback confirm(string);
+    callback cancel();
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(ev) => {
+            if (ev.text == Key.Escape) {
+                root.cancel();
+                return EventResult.accept;
+            }
+            EventResult.reject
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 8px;
+            background: Theme.window-bg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            clip: true;
+
+            Rectangle {
+                y: 0px;
+                width: 100%;
+                height: 1px;
+                background: Theme.top-shine;
+            }
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+
+                Text {
+                    text: root.dialog-title;
+                    color: Theme.text-primary;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 32px;
+                    border-radius: 7px;
+                    background: Theme.input-bg;
+                    border-width: 1px;
+                    border-color: ti.has-focus ? Theme.accent : Theme.border-strong;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+
+                        ti := TextInput {
+                            width: 100%;
+                            height: 100%;
+                            text <=> root.value;
+                            color: Theme.text-primary;
+                            font-size: 12.5px;
+                            single-line: true;
+                            selection-background-color: Theme.accent;
+                            selection-foreground-color: #FFFFFF;
+                            vertical-alignment: center;
+                            accepted => { root.confirm(self.text); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    GlassButton {
+                        label: Theme.is-ru ? "Отмена" : "Cancel";
+                        compact: true;
+                        clicked => { root.cancel(); }
+                    }
+
+                    GlassButton {
+                        label: Theme.is-ru ? "Сохранить" : "Save";
+                        variant: "primary";
+                        compact: true;
+                        clicked => { root.confirm(root.value); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -237,14 +237,16 @@ pub fn show_dock_native_menu(
 #[cfg(windows)]
 pub fn show_folder_native_popup(
     folder_path: &Path,
+    title: Option<&str>,
     appearance: AppearanceConfig,
 ) -> Result<Option<PathBuf>, String> {
-    asrbox_platform_windows::show_folder_native_popup(folder_path, appearance)
+    asrbox_platform_windows::show_folder_native_popup(folder_path, title, appearance)
 }
 
 #[cfg(not(windows))]
 pub fn show_folder_native_popup(
     _folder_path: &Path,
+    _title: Option<&str>,
     _appearance: AppearanceConfig,
 ) -> Result<Option<PathBuf>, String> {
     Ok(None)

@@ -3,6 +3,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::DockConfig;
+use crate::portable::{resolve_portable_path, to_portable_path};
+
+fn base_dir_from_data_subdir(subdir: &Path) -> PathBuf {
+    subdir
+        .parent()
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
 
 pub fn shortcuts_dir_for_config(docks_cfg: &Path) -> PathBuf {
     if let Some(cfg_dir) = docks_cfg.parent() {
@@ -83,19 +92,22 @@ pub fn localize_shortcut_path(source: &Path, shortcuts_dir: &Path) -> PathBuf {
 }
 
 pub fn localize_existing_docks(configs: &mut [DockConfig], shortcuts_dir: &Path) -> bool {
+    let base_dir = base_dir_from_data_subdir(shortcuts_dir);
     let mut changed = false;
     for dock in configs {
         for item in &mut dock.items {
             if item.is_separator() {
                 continue;
             }
-            if is_shortcut_file(&item.target)
-                && !is_inside_dir(&item.target, shortcuts_dir)
-                && item.target.is_file()
+            let resolved = resolve_portable_path(&item.target, &base_dir);
+            if is_shortcut_file(&resolved)
+                && !is_inside_dir(&resolved, shortcuts_dir)
+                && resolved.is_file()
             {
-                let localized = localize_shortcut_path(&item.target, shortcuts_dir);
-                if localized != item.target {
-                    item.target = localized;
+                let localized = localize_shortcut_path(&resolved, shortcuts_dir);
+                let portable = to_portable_path(&localized, &base_dir);
+                if portable != item.target {
+                    item.target = portable;
                     changed = true;
                 }
             }
@@ -108,11 +120,16 @@ pub fn cleanup_unused_shortcuts(configs: &[DockConfig], shortcuts_dir: &Path) {
     let Ok(entries) = fs::read_dir(shortcuts_dir) else {
         return;
     };
+    let base_dir = base_dir_from_data_subdir(shortcuts_dir);
     let mut referenced = HashSet::new();
     for dock in configs {
         for item in &dock.items {
-            if !item.is_separator() && is_inside_dir(&item.target, shortcuts_dir) {
-                if let Some(name) = item.target.file_name().and_then(|n| n.to_str()) {
+            if item.is_separator() {
+                continue;
+            }
+            let resolved = resolve_portable_path(&item.target, &base_dir);
+            if is_inside_dir(&resolved, shortcuts_dir) {
+                if let Some(name) = resolved.file_name().and_then(|n| n.to_str()) {
                     referenced.insert(name.to_ascii_lowercase());
                 }
             }
@@ -229,11 +246,16 @@ pub fn cleanup_unused_folders(configs: &[DockConfig], folders_dir: &Path) {
     let Ok(entries) = fs::read_dir(folders_dir) else {
         return;
     };
+    let base_dir = base_dir_from_data_subdir(folders_dir);
     let mut referenced = HashSet::new();
     for dock in configs {
         for item in &dock.items {
-            if !item.is_separator() && is_inside_dir(&item.target, folders_dir) {
-                if let Some(name) = item.target.file_name().and_then(|n| n.to_str()) {
+            if item.is_separator() {
+                continue;
+            }
+            let resolved = resolve_portable_path(&item.target, &base_dir);
+            if is_inside_dir(&resolved, folders_dir) {
+                if let Some(name) = resolved.file_name().and_then(|n| n.to_str()) {
                     referenced.insert(name.to_ascii_lowercase());
                 }
             }

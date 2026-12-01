@@ -1,14 +1,14 @@
 version: 0.2.0
-updated: 2026-11-30
-spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, ST-001, WG-022, WG-024]
+updated: 2026-12-01
+spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, DK-001]
 atlas_updated: true
 last_session:
-  goal: "Добавить в Заметки режим «Только описание» и управление размером текста (10..28 px), а также удалить устаревшие Win32 UI-рендереры и --legacy-worker"
+  goal: "Добавить переименование папок/ярлыков из ПКМ-меню дока, drag-and-drop иконок (внутри/между доками и удаление вытягиванием) и портативные относительные пути с автовосстановлением после переноса программы"
   done:
-    - "Заметки (description_only + font_size_px 10..28 px): обновлены mod-widgets/src/{notes_model,notes_storage}.rs, mod-settings/src/actions.rs, app/src/{settings_weather_notes,slint_dispatch_tabs,selftest}.rs, ui-slint/ui/{notes,notes_editor,settings_widgets,settings}.slint и ui-slint/src/{notes_bridge,notes_view,settings_bridge,settings_state_tabs}.rs (кнопки шапки, Ctrl+Plus/Minus/0, ПКМ-меню и Настройки)"
-    - "Удалены устаревшие Win32 UI-рендереры и --legacy-worker (50 файлов): mod-widgets (11), mod-dock (6), mod-settings (19), platform-windows (7), app (7); обновлены lib.rs, labels.rs, window.rs, dock_win.rs, widget_win.rs, tools_win.rs, font_engine.rs, main.rs, worker.rs, supervisor.rs, worker_bus.rs, settings_*, slint_dispatch*, github_ctl.rs, dock_shortcuts.rs, tools.rs, worker_overlay.rs и selftest*.rs"
-    - "Сохранены без потерь: игровой оверлей (mod-overlay + worker_overlay), нативные Fluent ПКМ-меню, веерный попап папок, внешний тултип дока, трей, автооткрытие/восстановление Заметок и неизменные трейты platform-api"
-    - "Обновлены ATLAS.md, ARCHITECTURE.md, CHANGELOG.md, HANDOFF.yaml и MAP.md для mod-widgets, mod-dock, mod-settings, platform-windows, app и ui-slint"
+    - "Переименование с дока: добавлен DockMenuAction::RenameItem(u64) и пункт «Переименовать...» в platform-windows/src/dock_menu.rs, компактный стеклянный диалог ui-slint/ui/dock_rename.slint (Enter/Esc) и отображение пользовательского имени папки (title_override) в шапке веерного попапа folder_popup.rs"
+    - "Drag-and-drop элементов дока: добавлен ui-slint/src/dock_drag.rs (порог 6 px, расчёт индекса вставки, перестановка внутри дока, перенос между открытыми док-панелями, удаление вытягиванием за > 36 px с подсказкой и очисткой data/shortcuts + data/folders, блокировка по lock_items, отмена по Esc/ПКМ) и жесты + акцентный индикатор вставки в ui-slint/ui/dock.slint и dock_runner.rs"
+    - "Портативные относительные пути: добавлен mod-dock/src/portable.rs (to_portable_path, resolve_portable_path, normalize_docks_portable_paths) с автовосстановлением старых абсолютных путей ...\\data\\shortcuts\\ и ...\\data\\folders\\ после переноса папки программы; обновлены mod-dock/src/shortcuts.rs, ui-slint/src/{dock_icons,dock_runner}.rs и app/src/{slint_dispatch_dock,settings_widgets}.rs"
+    - "Добавлены unit-тесты в mod-dock/src/portable.rs и ui-slint/src/dock_drag.rs; обновлены MAP.md (mod-dock, ui-slint, platform-windows), CHANGELOG.md и HANDOFF.yaml"
   not_done:
     - "Прогон GitHub Actions (.github/workflows/ci.yml) на windows-latest и живая проверка на Windows 11"
   verified:
@@ -16,16 +16,16 @@ last_session:
     tests: false
     manual_run: false
 open_bugs: [BUG-003, BUG-004, BUG-005, BUG-006, BUG-007, BUG-008, BUG-009, BUG-010, BUG-011, BUG-012, BUG-013]
-next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check, размер .exe < 25 МБ и --selftest; затем проверить Заметки («Только описание», размер текста) и запуск без legacy-воркеров на Windows 11"
+next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check и --selftest; затем проверить на Windows 11 переименование папок/ярлыков, drag-and-drop внутри/между доками, удаление вытягиванием на рабочий стол и перенос папки asrbox в другое место"
 touched_files:
-  - ATLAS.md, ARCHITECTURE.md, CHANGELOG.md, HANDOFF.yaml
-  - crates/{mod-widgets,mod-dock,mod-settings,platform-windows,app,ui-slint}/MAP.md
-  - crates/mod-widgets/src/{lib,notes_model,notes_storage}.rs (удалены 11 legacy-файлов)
-  - crates/mod-dock/src/{lib,labels}.rs (удалены 6 legacy-файлов)
-  - crates/mod-settings/src/{lib,actions,tests}.rs (удалены 19 legacy-файлов)
-  - crates/platform-windows/src/{lib,window,dock_win,widget_win,tools_win,font_engine}.rs (удалены 7 legacy-файлов)
-  - crates/app/src/{main,worker,supervisor,worker_bus,settings_ctl,settings_general,settings_widgets,settings_weather_notes,slint_dispatch,slint_dispatch_dock,slint_dispatch_tabs,github_ctl,dock_shortcuts,tools,worker_overlay,selftest,selftest_tools}.rs (удалены 7 legacy-файлов)
-  - crates/ui-slint/{ui/notes.slint,ui/notes_editor.slint,ui/settings_widgets.slint,ui/settings.slint,src/notes_bridge.rs,src/notes_view.rs,src/settings_bridge.rs,src/settings_state_tabs.rs}
+  - CHANGELOG.md, HANDOFF.yaml
+  - crates/{mod-dock,ui-slint,platform-windows}/MAP.md
+  - crates/platform-api/src/menu.rs
+  - crates/platform-windows/src/{dock_menu,folder_popup,slint_host,dock_win}.rs
+  - crates/mod-dock/src/{lib,portable,shortcuts}.rs
+  - crates/ui-slint/src/{lib,win_os,dock_icons,dock_view,dock_drag,dock_runner}.rs
+  - crates/ui-slint/ui/{app,dock,dock_rename}.slint
+  - crates/app/src/{slint_dispatch_dock,settings_widgets}.rs
 warnings:
   - "Сборка и тесты не запускались локально (отсутствует cargo); требуется прогон GitHub Actions windows-latest и ручная проверка на Windows 11"
 ideas:

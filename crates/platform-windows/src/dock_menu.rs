@@ -45,6 +45,7 @@ const CMD_LABEL_ICON_TEXT: u32 = 162;
 const CMD_LABEL_ONLY: u32 = 163;
 const CMD_ADD_FOLDER: u32 = 165;
 const CMD_ADD_FILES_TO_FOLDER: u32 = 166;
+const CMD_RENAME_ITEM: u32 = 167;
 
 pub(crate) fn show_dock_context_menu(
     hinstance: HINSTANCE,
@@ -206,6 +207,13 @@ fn push_hovered_item_actions(items: &mut Vec<FluentMenuItem>, is_separator: bool
             ));
         }
         items.push(act(
+            CMD_RENAME_ITEM,
+            "Переименовать...",
+            Some("✎"),
+            false,
+            true,
+        ));
+        items.push(act(
             CMD_OPEN_ITEM_FOLDER,
             if is_folder {
                 "Открыть папку в Проводнике"
@@ -219,7 +227,7 @@ fn push_hovered_item_actions(items: &mut Vec<FluentMenuItem>, is_separator: bool
         items.push(act(
             CMD_CHOOSE_ICON,
             "Сменить иконку...",
-            Some("✎"),
+            Some("✦"),
             false,
             true,
         ));
@@ -441,6 +449,7 @@ fn decode_dock_command(cmd: u32, hovered: Option<u64>) -> Option<DockMenuAction>
         CMD_TOGGLE_FOCUS_RUN => Some(DockMenuAction::ToggleFocusRunning),
         CMD_TOGGLE_LAUNCH_ANIM => Some(DockMenuAction::ToggleLaunchAnimation),
         CMD_OPEN_ITEM_FOLDER => hovered.map(DockMenuAction::OpenItemFolder),
+        CMD_RENAME_ITEM => hovered.map(DockMenuAction::RenameItem),
         CMD_CHOOSE_ICON => hovered.map(DockMenuAction::ChooseItemIcon),
         CMD_RESET_ICON => hovered.map(DockMenuAction::ResetItemIcon),
         CMD_REMOVE_ITEM => hovered.map(DockMenuAction::RemoveItem),

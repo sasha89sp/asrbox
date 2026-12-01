@@ -12,7 +12,7 @@
 - `src/fluent_menu_win.rs` — Win32-окно `AsrboxFluentMenuWindow`, презентация, вложенные подменю (`min_width: 220`), hit-test и обработка мыши/клавиатуры.
 - `src/fluent_menu_layout.rs` — раскладка геометрии Fluent-меню, быстрый верхний ряд (`30 px`) с шагом строк `2 px` и привязка к границам экрана.
 - `src/fluent_menu_render.rs` — premultiplied BGRA-рендер Fluent-меню (скругления, тень, красный hover `#E81123` на `✕`, иконки, хоткеи, разделители).
-- `src/folder_popup.rs` — модальное слоистое окно веерной сетки папок дока (`AsrboxFolderPopupWindow`, чтение каталога, shell-иконки, `DragAcceptFiles`/`WM_DROPFILES`, кнопка `+ Добавить`, сброс по внешнему клику/`Esc`).
+- `src/folder_popup.rs` — модальное слоистое окно веерной сетки папок дока (`AsrboxFolderPopupWindow`, чтение каталога, отображение пользовательского имени папки `title_override`, shell-иконки, `DragAcceptFiles`/`WM_DROPFILES`, кнопка `+ Добавить`, сброс по внешнему клику/`Esc`).
 - `src/folder_popup_render.rs` — раскладка и BGRA-рендер стеклянной веерной сетки папки дока (шапка с `+ Добавить` и `↗ Папка`, сетка до 4 колонок `76×72 px`).
 - `src/webdav_wire.rs` — низкоуровневый WinHTTP HTTPS транспорт, парсер URL, Base64 и `ensure_remote_dirs`.
 - `src/webdav_http.rs` — фоновые операции WebDAV (`PROPFIND` тест, `PUT` загрузка архива) и очередь `WM_WEBDAV_DONE`.
@@ -21,7 +21,7 @@
 - `src/window.rs` — `WindowsDockHost` (master с треем и `new_worker()`), хранение `FluentPalette`, регистрация классов хоста/оверлея, таймеры, `WM_IPC_WAKE`, `WM_WEBDAV_DONE` и цикл сообщений.
 - `src/dock_win.rs` — реализация `DockPlatform` для `WindowsDockHost` (системный трей, диалоги, `open_text_file`, `request_quit`, тема; устаревшие методы Win32-дока сведены к no-op).
 - `src/dock_folders.rs` — импорт файлов и ярлыков в портативную папку дока (`import_path_into_dock_folder`: копирование `.lnk`/`.url`, создание лёгкого `.lnk` через `IShellLinkW` для `.exe`/файлов/папок).
-- `src/dock_menu.rs` — Fluent ПКМ-меню док-панели («Создать папку», «Добавить файлы в папку...», открытие расположения файла/папки, быстрые действия + подменю положения, слоя, имён, прозрачности и поведения).
+- `src/dock_menu.rs` — Fluent ПКМ-меню док-панели («Создать папку», «Добавить файлы в папку...», «Переименовать...», открытие расположения файла/папки, быстрые действия + подменю положения, слоя, имён, прозрачности и поведения).
 - `src/dock_tooltip.rs` — внешний клик-сквозь слоистый Win32 Fluent-тултип (`AsrboxDockTooltipWindow`) над/под/рядом с иконкой док-панели (`show_dock_tooltip`/`hide_dock_tooltip`).
 - `src/running.rs` — определение запущенных приложений (панель задач и трей через `CreateToolhelp32Snapshot` + `EnumWindows` для `explorer.exe`), резолв `.lnk` (`IShellLinkW`) и неблокирующее пробуждение (`ShowWindowAsync` + `AllowSetForegroundWindow` + прямой запуск `.exe`).
 - `src/job.rs` — Win32 `JobObject` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`) для изоляции дочерних процессов модулей без закрытия запущенных из дока программ.

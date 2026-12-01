@@ -11,7 +11,7 @@ use crate::dock_icons::{is_folder_target, resolve_dock_target, DockIconCache};
 use crate::generated::ui::{DockWindow, SlintDockIconRow};
 use crate::win_os::layer_to_idx;
 
-fn compute_dock_size(cfg: &DockConfig) -> (u32, u32) {
+pub fn compute_dock_size(cfg: &DockConfig) -> (u32, u32) {
     let icon = u32::from(cfg.icon_size_px.clamp(24, 128));
     let frame2 = u32::from(cfg.icon_frame_px.min(24)) * 2;
     let pad = u32::from(cfg.padding_px.clamp(4, 48));
