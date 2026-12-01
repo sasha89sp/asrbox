@@ -590,12 +590,13 @@ fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
                     localize_dock_path(&path, &sc_dir, &base_dir)
                 };
                 let next_id = cfg.next_item_id();
-                let inserted = DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
-                    item.label = orig_label;
-                    let idx = insert_index.min(cfg.items.len());
-                    cfg.items.insert(idx, item);
-                    true
-                });
+                let inserted =
+                    DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
+                        item.label = orig_label;
+                        let idx = insert_index.min(cfg.items.len());
+                        cfg.items.insert(idx, item);
+                        true
+                    });
                 if inserted {
                     s.persist();
                 }
@@ -986,7 +987,11 @@ fn handle_item_drag_move(dock_id: DockId, item_id: u64) {
                 target_item_id,
             } => {
                 let lbl = find_item_label(&s.configs, tid, target_item_id);
-                let name = if lbl.is_empty() { "ярлыком" } else { &lbl };
+                let name = if lbl.is_empty() {
+                    "ярлыком"
+                } else {
+                    &lbl
+                };
                 Some(format!("📁 Создать папку с «{name}»"))
             }
             DropTarget::LockedDock => Some("🔒 Значки на этой панели защищены".to_owned()),
