@@ -60,8 +60,64 @@ pub(crate) fn resolve_lnk_icon_info(lnk_path: &Path) -> Option<LnkIconInfo> {
     }
 }
 
-/// Resolves a `.lnk` directly to its target `.exe` when the shortcut has no CLI arguments
-/// and no separate custom icon, so deleting the desktop `.lnk` cannot break the dock item.
+pub(crate) fn is_system_command_host(exe_name_lower: &str) -> bool {
+    matches!(
+        exe_name_lower,
+        "explorer.exe"
+            | "rundll32.exe"
+            | "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "shutdown.exe"
+            | "control.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+            | "conhost.exe"
+            | "mmc.exe"
+            | "msiexec.exe"
+    )
+}
+
+pub(crate) fn lnk_has_arguments(lnk_path: &Path) -> bool {
+    if !has_ext(lnk_path, "lnk") || !lnk_path.is_file() {
+        return false;
+    }
+    let wide = to_wide(lnk_path);
+    // SAFETY: Balanced STA COM init for IShellLinkW::GetArguments.
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+        let has_args = (|| -> bool {
+            let Ok(link) =
+                CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            else {
+                return false;
+            };
+            let Ok(persist) = link.cast::<IPersistFile>() else {
+                return false;
+            };
+            if persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).is_err() {
+                return false;
+            }
+            let mut args_buf = [0u16; 520];
+            if link.GetArguments(&mut args_buf).is_ok() {
+                let end = args_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(args_buf.len());
+                return !String::from_utf16_lossy(&args_buf[..end]).trim().is_empty();
+            }
+            false
+        })();
+        if need_uninit {
+            CoUninitialize();
+        }
+        has_args
+    }
+}
+
+/// Resolves a `.lnk` directly to its target `.exe` only when the shortcut is a plain app launch
+/// without CLI arguments, custom icon, custom working directory, or system command host.
 pub fn resolve_simple_lnk_exe(lnk_path: &Path) -> Option<PathBuf> {
     if !has_ext(lnk_path, "lnk") || !lnk_path.is_file() {
         return None;
@@ -94,6 +150,27 @@ pub fn resolve_simple_lnk_exe(lnk_path: &Path) -> Option<PathBuf> {
             let target = extract_expanded_path(&target_buf)?;
             if !has_ext(&target, "exe") || !target.is_file() {
                 return None;
+            }
+            let exe_lower = target
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if is_system_command_host(&exe_lower) {
+                return None;
+            }
+
+            let mut wd_buf = [0u16; 520];
+            if link.GetWorkingDirectory(&mut wd_buf).is_ok() {
+                if let Some(wd) = extract_expanded_path(&wd_buf) {
+                    let parent_same = target.parent().is_some_and(|p| {
+                        p.to_string_lossy()
+                            .trim_end_matches('\\')
+                            .eq_ignore_ascii_case(wd.to_string_lossy().trim_end_matches('\\'))
+                    });
+                    if !parent_same {
+                        return None;
+                    }
+                }
             }
 
             let mut icon_buf = [0u16; 520];

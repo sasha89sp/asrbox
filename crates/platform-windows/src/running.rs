@@ -16,11 +16,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetWindowLongW, GetWindowTextLengthW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync,
-    ASFW_ANY, GWL_EXSTYLE, SW_RESTORE, SW_SHOW, WS_EX_TOOLWINDOW,
+    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetClassNameW, GetWindowLongW,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+    ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, SW_RESTORE, SW_SHOW, WS_EX_TOOLWINDOW,
 };
 
+use crate::icons_lnk::{is_system_command_host, lnk_has_arguments};
 use crate::shell::{encode_wide_str, launch_path};
 
 pub(crate) fn resolve_target_exe_name(path: &Path) -> Option<String> {
@@ -54,11 +55,13 @@ pub(crate) fn query_running_exe_names() -> HashSet<String> {
 }
 
 pub(crate) fn activate_or_launch_target(path: &Path, focus_running: bool) -> Result<bool, String> {
-    if focus_running {
+    if focus_running && !lnk_has_arguments(path) {
         if let Some(exe) = resolve_target_exe_name(path) {
-            if let Some(hwnd) = find_window_by_exe(&exe) {
-                focus_existing_window(hwnd);
-                return Ok(true);
+            if !is_system_command_host(&exe) {
+                if let Some(hwnd) = find_window_by_exe(&exe) {
+                    focus_existing_window(hwnd);
+                    return Ok(true);
+                }
             }
         }
     }
@@ -165,7 +168,25 @@ unsafe fn is_app_window(hwnd: HWND) -> bool {
     if (ex & WS_EX_TOOLWINDOW.0) != 0 {
         return false;
     }
-    GetWindowTextLengthW(hwnd) > 0
+    if GetWindowTextLengthW(hwnd) <= 0 {
+        return false;
+    }
+    let mut cls = [0u16; 64];
+    let len = GetClassNameW(hwnd, &mut cls);
+    if len > 0 {
+        let name = String::from_utf16_lossy(&cls[..len as usize]);
+        if matches!(
+            name.as_str(),
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "NotifyIconOverflowWindow"
+        ) {
+            return false;
+        }
+    }
+    true
 }
 
 unsafe fn hwnd_exe_name(hwnd: HWND) -> Option<String> {

@@ -7,7 +7,8 @@ use asrbox_platform_api::{FluentPalette, IconProvider, IconRequest, PixelPoint, 
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    GetAsyncKeyState, ReleaseCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    VK_LBUTTON,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -151,7 +152,7 @@ fn run_folder_popup_once(
         width: layout.panel_w.max(0) as u32,
         height: layout.panel_h.max(0) as u32,
     };
-    let _hook_guard = MenuOutsideHookGuard::install(hwnd, panel_rect);
+    let _hook_guard = MenuOutsideHookGuard::install_drag_friendly(hwnd, panel_rect);
 
     let prev = FOLDER_SESSION.with(|cell| {
         cell.borrow_mut().replace(FolderPopupSession {
@@ -217,7 +218,12 @@ fn load_folder_entries(folder_path: &Path) -> Vec<FolderEntry> {
             continue;
         }
         let is_dir = path.is_dir();
-        raw.push((is_dir, name, path));
+        let display_name = if is_dir {
+            name
+        } else {
+            strip_shortcut_suffix(&name)
+        };
+        raw.push((is_dir, display_name, path));
     }
     raw.sort_by(|a, b| {
         b.0.cmp(&a.0)
@@ -298,7 +304,7 @@ pub(crate) unsafe extern "system" fn folder_popup_wnd_proc(
         }
         WM_KILLFOCUS => {
             let other = HWND(wparam.0 as *mut c_void);
-            if other != hwnd {
+            if other != hwnd && !is_left_button_down() {
                 close_popup(None, false);
             }
             LRESULT(0)
@@ -306,7 +312,7 @@ pub(crate) unsafe extern "system" fn folder_popup_wnd_proc(
         WM_ACTIVATE => {
             if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
                 let other = HWND(lparam.0 as *mut c_void);
-                if other != hwnd {
+                if other != hwnd && !is_left_button_down() {
                     close_popup(None, false);
                 }
             }
@@ -314,6 +320,21 @@ pub(crate) unsafe extern "system" fn folder_popup_wnd_proc(
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
+
+fn is_left_button_down() -> bool {
+    // SAFETY: Querying current async left mouse button state to allow Explorer drag-and-drop.
+    unsafe { (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0 }
+}
+
+fn strip_shortcut_suffix(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for ext in [".lnk", ".url"] {
+        if lower.ends_with(ext) && name.len() > ext.len() {
+            return name[..name.len() - ext.len()].to_owned();
+        }
+    }
+    name.to_owned()
 }
 
 fn on_drop_files(hdrop: HDROP) {

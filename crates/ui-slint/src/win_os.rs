@@ -336,3 +336,21 @@ pub fn import_path_into_dock_folder(src: &Path, folder_dir: &Path) -> Result<Pat
 pub fn import_path_into_dock_folder(_src: &Path, _folder_dir: &Path) -> Result<PathBuf, String> {
     Err("dock folder import unavailable on non-Windows".to_owned())
 }
+
+#[cfg(windows)]
+pub fn import_path_into_dock_folder_named(
+    src: &Path,
+    folder_dir: &Path,
+    preferred_name: Option<&str>,
+) -> Result<PathBuf, String> {
+    asrbox_platform_windows::import_path_into_dock_folder_named(src, folder_dir, preferred_name)
+}
+
+#[cfg(not(windows))]
+pub fn import_path_into_dock_folder_named(
+    _src: &Path,
+    _folder_dir: &Path,
+    _preferred_name: Option<&str>,
+) -> Result<PathBuf, String> {
+    Err("dock folder import unavailable on non-Windows".to_owned())
+}

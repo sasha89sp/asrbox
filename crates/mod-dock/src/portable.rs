@@ -26,9 +26,24 @@ pub fn portable_base_dir(docks_cfg: &Path) -> PathBuf {
     PathBuf::from(".")
 }
 
+/// Returns `true` for Windows virtual shell namespaces (`shell:...`, `::{CLSID}`) or URI schemes
+/// that must never be joined onto the app directory.
+pub fn is_virtual_shell_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.starts_with("::{") || trimmed.starts_with("shell:") {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("shell:")
+        || lower.starts_with("ms-settings:")
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
+}
+
 /// Converts paths inside `base_dir/data/` into portable relative paths (`data/...`).
 pub fn to_portable_path(path: &Path, base_dir: &Path) -> PathBuf {
-    if !path.is_absolute() {
+    if is_virtual_shell_path(path) || !path.is_absolute() {
         return path.to_path_buf();
     }
     let data_dir = base_dir.join("data");
@@ -54,16 +69,15 @@ pub fn to_portable_path(path: &Path, base_dir: &Path) -> PathBuf {
 /// Resolves relative `data/...` paths against `base_dir` and auto-recovers relocated
 /// absolute paths pointing into an old copy of `...\data\shortcuts\` or `...\data\folders\`.
 pub fn resolve_portable_path(path: &Path, base_dir: &Path) -> PathBuf {
+    if is_virtual_shell_path(path) {
+        return path.to_path_buf();
+    }
     if !path.is_absolute() {
         let joined = base_dir.join(path);
         if joined.exists() {
             return joined;
         }
-        return if path.exists() {
-            path.to_path_buf()
-        } else {
-            joined
-        };
+        return path.to_path_buf();
     }
     if path.exists() {
         return path.to_path_buf();
@@ -198,5 +212,16 @@ mod tests {
         assert!(resolve_portable_path(&docks[0].items[1].target, &base).is_dir());
 
         let _ = fs::remove_dir_all(&new_root);
+    }
+
+    #[test]
+    fn virtual_shell_paths_stay_intact() {
+        let base = PathBuf::from(r"D:\Portable\asrbox");
+        let pc = PathBuf::from("shell:MyComputerFolder");
+        let bin = PathBuf::from("::{645FF040-5081-101B-9F08-00AA002F954E}");
+        assert_eq!(resolve_portable_path(&pc, &base), pc);
+        assert_eq!(resolve_portable_path(&bin, &base), bin);
+        assert_eq!(to_portable_path(&pc, &base), pc);
+        assert_eq!(to_portable_path(&bin, &base), bin);
     }
 }

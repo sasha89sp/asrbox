@@ -88,7 +88,7 @@ mod widget_win;
 mod window;
 
 #[cfg(windows)]
-pub use dock_folders::import_path_into_dock_folder;
+pub use dock_folders::{import_path_into_dock_folder, import_path_into_dock_folder_named};
 #[cfg(windows)]
 pub use dock_tooltip::{hide_dock_tooltip, show_dock_tooltip};
 #[cfg(windows)]

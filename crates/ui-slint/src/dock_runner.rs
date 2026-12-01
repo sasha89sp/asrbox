@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
@@ -21,13 +21,14 @@ use asrbox_platform_api::{
 use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
 use crate::dock_drag::{
-    apply_item_drop, find_drop_target, DockItemDragState, DockWindowBounds, DropOutcome, DropTarget,
+    apply_item_drop, find_drop_target, find_external_drop_target, DockItemDragState,
+    DockWindowBounds, DropOutcome, DropTarget, ExternalDropTarget,
 };
 use crate::dock_icons::{is_folder_target, resolve_dock_target, DockIconCache};
 use crate::dock_view::{
     add_dock_config, apply_native_dock_action, build_dock_menu_state, compute_dock_item_anchor,
-    compute_dock_rect, edge_to_code, hit_test_dock_item, remove_dock_config,
-    set_custom_icon_config, sync_dock_window, toggle_dock_config,
+    compute_dock_rect, edge_to_code, remove_dock_config, set_custom_icon_config, sync_dock_window,
+    toggle_dock_config,
 };
 use crate::generated::ui::{DockRenameDialog, DockWindow};
 use crate::settings_state::apply_theme_to_window;
@@ -40,9 +41,9 @@ use crate::vibrancy::{
 use crate::win_os::{
     activate_or_launch, cursor_screen_pos, emit_config_changed, emit_open_settings,
     emit_worker_log, emit_worker_msg, hide_dock_tooltip, import_path_into_dock_folder,
-    is_parent_alive, open_item_location, open_text_file, pick_icon_file, pick_multi_files,
-    primary_work_area, resolve_simple_lnk_exe, running_exe_names, show_dock_native_menu,
-    show_dock_tooltip, show_folder_native_popup, virtual_screen_rect,
+    import_path_into_dock_folder_named, is_parent_alive, open_item_location, open_text_file,
+    pick_icon_file, pick_multi_files, primary_work_area, resolve_simple_lnk_exe, running_exe_names,
+    show_dock_native_menu, show_dock_tooltip, show_folder_native_popup, virtual_screen_rect,
 };
 
 struct DockHostState {
@@ -77,6 +78,42 @@ impl DockHostState {
 
 thread_local! {
     static DOCK_HOST: RefCell<Option<DockHostState>> = const { RefCell::new(None) };
+    static FEEDBACK_TIP_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+fn bump_feedback_tip_gen() -> u64 {
+    FEEDBACK_TIP_GEN.with(|cell| {
+        let next = cell.get().wrapping_add(1);
+        cell.set(next);
+        next
+    })
+}
+
+fn show_brief_dock_feedback(text: &str, pt: PixelPoint, appearance: AppearanceConfig) {
+    let gen_id = bump_feedback_tip_gen();
+    let anchor = PixelRect {
+        x: pt.x.saturating_sub(16),
+        y: pt.y.saturating_sub(24),
+        width: 32,
+        height: 32,
+    };
+    show_dock_tooltip(text, anchor, 3, appearance);
+    Timer::single_shot(Duration::from_millis(1600), move || {
+        let still_same = FEEDBACK_TIP_GEN.with(|c| c.get() == gen_id);
+        let dragging = DOCK_HOST.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|s| s.item_drag.as_ref())
+                .is_some_and(|d| d.active)
+        });
+        if still_same && !dragging {
+            hide_dock_tooltip();
+        }
+    });
+}
+
+fn is_dock_item_folder(item: &DockItem, base_dir: &Path) -> bool {
+    !item.is_separator() && is_folder_target(&resolve_dock_target(&item.target, base_dir))
 }
 
 pub fn run_dock_host(
@@ -385,6 +422,7 @@ fn handle_dock_hover(dock_id: DockId, item_id: i32, label: &str) {
         Some((anchor, edge_to_code(cfg.edge), s.appearance))
     });
     if let Some((anchor, edge_code, appearance)) = tip {
+        bump_feedback_tip_gen();
         show_dock_tooltip(label, anchor, edge_code, appearance);
     } else {
         hide_dock_tooltip();
@@ -478,29 +516,45 @@ fn localize_docks_smart(configs: &mut [DockConfig], sc_dir: &Path, base_dir: &Pa
     localize_existing_docks(configs, sc_dir) || changed
 }
 
-fn drop_target_folder_at_cursor(s: &DockHostState, dock_id: DockId) -> Option<PathBuf> {
-    let cfg = s.configs.iter().find(|c| c.id == dock_id)?;
-    let win = s.windows.get(&dock_id)?;
-    let (wx, wy) = window_outer_pos(win.window())?;
+fn external_drop_target_at_cursor(
+    s: &DockHostState,
+    dock_id: DockId,
+    cursor: PixelPoint,
+) -> ExternalDropTarget {
+    let Some(cfg) = s.configs.iter().find(|c| c.id == dock_id) else {
+        return ExternalDropTarget::InsertAt { insert_index: 0 };
+    };
+    let Some(win) = s.windows.get(&dock_id) else {
+        return ExternalDropTarget::InsertAt {
+            insert_index: cfg.items.len(),
+        };
+    };
+    let Some((wx, wy)) = window_outer_pos(win.window()) else {
+        return ExternalDropTarget::InsertAt {
+            insert_index: cfg.items.len(),
+        };
+    };
     let sf = winit_scale_factor(win.window());
-    let pt = cursor_screen_pos();
-    let hit_id = hit_test_dock_item(cfg, wx, wy, sf, pt.x, pt.y)?;
-    let it = cfg
-        .items
-        .iter()
-        .find(|i| i.id == hit_id && !i.is_separator())?;
-    let resolved = resolve_dock_target(&it.target, s.icons.base_dir());
-    is_folder_target(&resolved).then_some(resolved)
+    let base_dir = s.icons.base_dir();
+    find_external_drop_target(cfg, wx, wy, sf, cursor, |it| {
+        is_dock_item_folder(it, base_dir)
+    })
 }
 
 fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
-    mutate_docks(|s| {
+    let cursor = cursor_screen_pos();
+    let outcome = DOCK_HOST.with(|slot| {
+        let mut g = slot.borrow_mut();
+        let Some(s) = g.as_mut() else {
+            return (false, None);
+        };
         let sc_dir = s.shortcuts_dir();
         let f_dir = s.folders_dir();
         let base_dir = s.icons.base_dir().to_path_buf();
-        let folder_hit = drop_target_folder_at_cursor(s, dock_id);
+        let appearance = s.appearance;
+        let drop_target = external_drop_target_at_cursor(s, dock_id, cursor);
         let Some(cfg) = s.configs.iter_mut().find(|c| c.id == dock_id) else {
-            return false;
+            return (false, None);
         };
         if cfg.lock_items {
             emit_worker_log(
@@ -508,28 +562,116 @@ fn handle_file_dropped(dock_id: DockId, path: PathBuf) {
                 "dock",
                 "Защита значков активна: добавление заблокировано",
             );
-            return false;
+            return (false, None);
         }
-        if let Some(folder_dir) = folder_hit {
-            if let Err(err) = import_path_into_dock_folder(&path, &folder_dir) {
-                emit_worker_log("ERROR", "dock", format!("Добавление в папку: {err}"));
+        match drop_target {
+            ExternalDropTarget::IntoFolder { target_item_id } => {
+                let fb = drop_external_into_folder(cfg, target_item_id, &path, &base_dir)
+                    .map(|t| (t, appearance));
+                (false, fb)
             }
-            return false;
+            ExternalDropTarget::MergeToFolder { target_item_id } => {
+                let Some(fb) =
+                    merge_external_with_item(cfg, target_item_id, &path, &f_dir, &base_dir)
+                else {
+                    return (false, None);
+                };
+                s.persist();
+                cleanup_unused_shortcuts(&s.configs, &sc_dir);
+                cleanup_unused_folders(&s.configs, &f_dir);
+                (true, Some((fb, appearance)))
+            }
+            ExternalDropTarget::InsertAt { insert_index } => {
+                let orig_label = default_label_for_path(&path);
+                let target = if is_shortcut_only_dir(&path) {
+                    let imported = import_shortcut_dir(&path, &f_dir).unwrap_or(path);
+                    to_portable_path(&imported, &base_dir)
+                } else {
+                    localize_dock_path(&path, &sc_dir, &base_dir)
+                };
+                let next_id = cfg.next_item_id();
+                let inserted = DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
+                    item.label = orig_label;
+                    let idx = insert_index.min(cfg.items.len());
+                    cfg.items.insert(idx, item);
+                    true
+                });
+                if inserted {
+                    s.persist();
+                }
+                (inserted, None)
+            }
         }
-        let orig_label = default_label_for_path(&path);
-        let target = if is_shortcut_only_dir(&path) {
-            let imported = import_shortcut_dir(&path, &f_dir).unwrap_or(path);
-            to_portable_path(&imported, &base_dir)
-        } else {
-            localize_dock_path(&path, &sc_dir, &base_dir)
-        };
-        let next_id = cfg.next_item_id();
-        DockItem::from_dropped_path(next_id, target).is_ok_and(|mut item| {
-            item.label = orig_label;
-            cfg.items.push(item);
-            true
-        })
     });
+    let (changed, feedback) = outcome;
+    if changed {
+        sync_all_docks();
+        emit_config_changed("dock");
+    }
+    if let Some((text, appearance)) = feedback {
+        show_brief_dock_feedback(&text, cursor, appearance);
+    }
+}
+
+fn drop_external_into_folder(
+    cfg: &DockConfig,
+    target_item_id: u64,
+    dropped_path: &Path,
+    base_dir: &Path,
+) -> Option<String> {
+    let it = cfg
+        .items
+        .iter()
+        .find(|i| i.id == target_item_id && !i.is_separator())?;
+    let folder_dir = resolve_dock_target(&it.target, base_dir);
+    if !is_folder_target(&folder_dir) {
+        return None;
+    }
+    if let Err(err) = import_path_into_dock_folder(dropped_path, &folder_dir) {
+        emit_worker_log("ERROR", "dock", format!("Добавление в папку: {err}"));
+        return None;
+    }
+    let name = if it.label.trim().is_empty() {
+        "папку"
+    } else {
+        it.label.as_str()
+    };
+    Some(format!("📁 Добавлено в «{name}»"))
+}
+
+fn merge_external_with_item(
+    cfg: &mut DockConfig,
+    target_item_id: u64,
+    dropped_path: &Path,
+    folders_dir: &Path,
+    base_dir: &Path,
+) -> Option<String> {
+    let pos = cfg
+        .items
+        .iter()
+        .position(|i| i.id == target_item_id && !i.is_separator())?;
+    let existing_target = resolve_dock_target(&cfg.items[pos].target, base_dir);
+    let existing_label = cfg.items[pos].label.clone();
+    let (folder_label, folder_dir) = match create_dock_folder(folders_dir) {
+        Ok(pair) => pair,
+        Err(err) => {
+            emit_worker_log("ERROR", "dock", format!("Создание папки дока: {err}"));
+            return None;
+        }
+    };
+    let pref = (!existing_label.trim().is_empty()).then_some(existing_label.as_str());
+    if let Err(err) = import_path_into_dock_folder_named(&existing_target, &folder_dir, pref) {
+        emit_worker_log("ERROR", "dock", format!("Импорт ярлыка в папку: {err}"));
+    }
+    if let Err(err) = import_path_into_dock_folder(dropped_path, &folder_dir) {
+        emit_worker_log("ERROR", "dock", format!("Импорт файла в папку: {err}"));
+    }
+    let portable_dir = to_portable_path(&folder_dir, base_dir);
+    let new_id = cfg.next_item_id();
+    let mut folder_item = DockItem::from_dropped_path(new_id, portable_dir).ok()?;
+    folder_item.label = folder_label.clone();
+    cfg.items[pos] = folder_item;
+    Some(format!("📁 Создана папка «{folder_label}»"))
 }
 
 fn spawn_dock_launch(path: PathBuf, focus: bool) {
@@ -561,10 +703,13 @@ fn handle_launch_item(dock_id: DockId, item_id: u64) {
         return;
     };
     if is_folder_target(&path) {
-        let title = (!label.trim().is_empty()).then_some(label.as_str());
-        if let Ok(Some(chosen)) = show_folder_native_popup(&path, title, appearance) {
-            spawn_dock_launch(chosen, focus);
-        }
+        // Defer modal Win32 folder popup out of Slint pointer-event(up) so focus settles cleanly.
+        Timer::single_shot(Duration::from_millis(1), move || {
+            let title = (!label.trim().is_empty()).then_some(label.as_str());
+            if let Ok(Some(chosen)) = show_folder_native_popup(&path, title, appearance) {
+                spawn_dock_launch(chosen, focus);
+            }
+        });
         return;
     }
     spawn_dock_launch(path, focus);
@@ -764,6 +909,7 @@ fn clear_drag_visuals(s: &DockHostState) {
     for win in s.windows.values() {
         win.set_dragging_item_id(-1);
         win.set_drop_indicator_index(-1);
+        win.set_drop_target_item_id(-1);
     }
 }
 
@@ -784,14 +930,25 @@ fn handle_item_drag_start(dock_id: DockId, item_id: u64, is_sep: bool) {
         let Some(item) = cfg.items.iter().find(|i| i.id == item_id) else {
             return;
         };
+        let is_folder = is_dock_item_folder(item, s.icons.base_dir());
         s.item_drag = Some(DockItemDragState::begin(
             dock_id,
             item_id,
             item.label.clone(),
             is_sep || item.is_separator(),
+            is_folder,
             start_pt,
         ));
     });
+}
+
+fn find_item_label(configs: &[DockConfig], dock_id: DockId, item_id: u64) -> String {
+    configs
+        .iter()
+        .find(|c| c.id == dock_id)
+        .and_then(|c| c.items.iter().find(|i| i.id == item_id))
+        .map(|i| i.label.trim().to_owned())
+        .unwrap_or_default()
 }
 
 fn handle_item_drag_move(dock_id: DockId, item_id: u64) {
@@ -799,27 +956,45 @@ fn handle_item_drag_move(dock_id: DockId, item_id: u64) {
     let tip: Option<(Option<String>, PixelPoint, AppearanceConfig)> = DOCK_HOST.with(|slot| {
         let mut g = slot.borrow_mut();
         let s = g.as_mut()?;
-        let (active_now, crossed) = {
+        let drag_snapshot = {
             let drag = s.item_drag.as_ref()?;
             if drag.source_dock_id != dock_id || drag.item_id != item_id {
                 return None;
             }
-            (drag.active, drag.crossed_threshold(cursor))
-        };
-        if !active_now && !crossed {
-            return None;
-        }
-        let bounds = collect_dock_bounds(s);
-        let target = find_drop_target(&s.configs, &bounds, cursor);
-        let hint_text = {
-            let drag = s.item_drag.as_mut()?;
-            drag.active = true;
-            match target {
-                DropTarget::Dock { .. } => None,
-                DropTarget::LockedDock => Some("🔒 Значки на этой панели защищены".to_owned()),
-                DropTarget::Delete => Some(drag.delete_hint_text()),
+            if !drag.active && !drag.crossed_threshold(cursor) {
+                return None;
             }
+            drag.clone()
         };
+        let bounds = collect_dock_bounds(s);
+        let base_dir = s.icons.base_dir().to_path_buf();
+        let target = find_drop_target(&s.configs, &bounds, &drag_snapshot, cursor, |it| {
+            is_dock_item_folder(it, &base_dir)
+        });
+        let hint_text = match target {
+            DropTarget::Dock { .. } => None,
+            DropTarget::IntoFolder {
+                dock_id: tid,
+                target_item_id,
+            } => {
+                let lbl = find_item_label(&s.configs, tid, target_item_id);
+                let name = if lbl.is_empty() { "папку" } else { &lbl };
+                Some(format!("📁 Добавить в папку «{name}»"))
+            }
+            DropTarget::MergeToFolder {
+                dock_id: tid,
+                target_item_id,
+            } => {
+                let lbl = find_item_label(&s.configs, tid, target_item_id);
+                let name = if lbl.is_empty() { "ярлыком" } else { &lbl };
+                Some(format!("📁 Создать папку с «{name}»"))
+            }
+            DropTarget::LockedDock => Some("🔒 Значки на этой панели защищены".to_owned()),
+            DropTarget::Delete => Some(drag_snapshot.delete_hint_text()),
+        };
+        if let Some(drag) = s.item_drag.as_mut() {
+            drag.active = true;
+        }
         for (&wid, win) in &s.windows {
             win.set_dragging_item_id(if wid == dock_id { item_id as i32 } else { -1 });
             let ind = match target {
@@ -830,11 +1005,24 @@ fn handle_item_drag_move(dock_id: DockId, item_id: u64) {
                 _ => -1,
             };
             win.set_drop_indicator_index(ind);
+            let highlight_id = match target {
+                DropTarget::IntoFolder {
+                    dock_id: tid,
+                    target_item_id,
+                }
+                | DropTarget::MergeToFolder {
+                    dock_id: tid,
+                    target_item_id,
+                } if tid == wid => target_item_id as i32,
+                _ => -1,
+            };
+            win.set_drop_target_item_id(highlight_id);
         }
         Some((hint_text, cursor, s.appearance))
     });
     if let Some((hint_opt, pt, appearance)) = tip {
         if let Some(hint) = hint_opt {
+            bump_feedback_tip_gen();
             let anchor = PixelRect {
                 x: pt.x.saturating_sub(16),
                 y: pt.y.saturating_sub(24),
@@ -854,37 +1042,184 @@ fn handle_item_drag_end(dock_id: DockId, item_id: u64) {
     let result = DOCK_HOST.with(|slot| {
         let mut g = slot.borrow_mut();
         let Some(s) = g.as_mut() else {
-            return (false, false);
+            return (false, false, None);
         };
         clear_drag_visuals(s);
         let Some(drag) = s.item_drag.take() else {
-            return (false, true);
+            return (false, true, None);
         };
         if !drag.active || drag.source_dock_id != dock_id || drag.item_id != item_id {
-            return (false, !drag.is_separator);
+            return (false, !drag.is_separator, None);
         }
         let bounds = collect_dock_bounds(s);
-        let target = find_drop_target(&s.configs, &bounds, cursor);
-        let outcome = apply_item_drop(&mut s.configs, dock_id, item_id, target);
-        if outcome == DropOutcome::NoOp {
-            return (false, false);
+        let base_dir = s.icons.base_dir().to_path_buf();
+        let appearance = s.appearance;
+        let target = find_drop_target(&s.configs, &bounds, &drag, cursor, |it| {
+            is_dock_item_folder(it, &base_dir)
+        });
+        match target {
+            DropTarget::IntoFolder {
+                dock_id: dst_dock_id,
+                target_item_id,
+            } => {
+                let Some(fb) =
+                    apply_dock_drop_into_folder(s, dock_id, item_id, dst_dock_id, target_item_id)
+                else {
+                    return (false, false, None);
+                };
+                (true, false, Some((fb, appearance)))
+            }
+            DropTarget::MergeToFolder {
+                dock_id: dst_dock_id,
+                target_item_id,
+            } => {
+                let Some(fb) =
+                    apply_dock_merge_to_folder(s, dock_id, item_id, dst_dock_id, target_item_id)
+                else {
+                    return (false, false, None);
+                };
+                (true, false, Some((fb, appearance)))
+            }
+            other => {
+                let outcome = apply_item_drop(&mut s.configs, dock_id, item_id, other);
+                if outcome == DropOutcome::NoOp {
+                    return (false, false, None);
+                }
+                s.persist();
+                if outcome == DropOutcome::Deleted {
+                    let sc_dir = s.shortcuts_dir();
+                    let f_dir = s.folders_dir();
+                    cleanup_unused_shortcuts(&s.configs, &sc_dir);
+                    cleanup_unused_folders(&s.configs, &f_dir);
+                }
+                (true, false, None)
+            }
         }
-        s.persist();
-        if outcome == DropOutcome::Deleted {
-            let sc_dir = s.shortcuts_dir();
-            let f_dir = s.folders_dir();
-            cleanup_unused_shortcuts(&s.configs, &sc_dir);
-            cleanup_unused_folders(&s.configs, &f_dir);
-        }
-        (true, false)
     });
-    let (changed, should_launch) = result;
+    let (changed, should_launch, feedback) = result;
     if changed {
         sync_all_docks();
         emit_config_changed("dock");
     } else if should_launch {
         handle_launch_item(dock_id, item_id);
     }
+    if let Some((text, appearance)) = feedback {
+        show_brief_dock_feedback(&text, cursor, appearance);
+    }
+}
+
+fn apply_dock_drop_into_folder(
+    s: &mut DockHostState,
+    src_dock_id: DockId,
+    src_item_id: u64,
+    dst_dock_id: DockId,
+    dst_item_id: u64,
+) -> Option<String> {
+    let base_dir = s.icons.base_dir().to_path_buf();
+    let src_cfg = s.configs.iter().find(|c| c.id == src_dock_id)?;
+    let dst_cfg = s.configs.iter().find(|c| c.id == dst_dock_id)?;
+    if src_cfg.lock_items || dst_cfg.lock_items {
+        return None;
+    }
+    let src_item = src_cfg
+        .items
+        .iter()
+        .find(|i| i.id == src_item_id && !i.is_separator())?;
+    let dst_item = dst_cfg
+        .items
+        .iter()
+        .find(|i| i.id == dst_item_id && !i.is_separator())?;
+    let src_resolved = resolve_dock_target(&src_item.target, &base_dir);
+    let src_label = src_item.label.clone();
+    let folder_dir = resolve_dock_target(&dst_item.target, &base_dir);
+    let dst_label = dst_item.label.clone();
+    if !is_folder_target(&folder_dir) {
+        return None;
+    }
+    let pref = (!src_label.trim().is_empty()).then_some(src_label.as_str());
+    if let Err(err) = import_path_into_dock_folder_named(&src_resolved, &folder_dir, pref) {
+        emit_worker_log("ERROR", "dock", format!("Перенос в папку: {err}"));
+        return None;
+    }
+    if let Some(cfg) = s.configs.iter_mut().find(|c| c.id == src_dock_id) {
+        cfg.items.retain(|i| i.id != src_item_id);
+    }
+    s.persist();
+    let sc_dir = s.shortcuts_dir();
+    let f_dir = s.folders_dir();
+    cleanup_unused_shortcuts(&s.configs, &sc_dir);
+    cleanup_unused_folders(&s.configs, &f_dir);
+    let name = if dst_label.trim().is_empty() {
+        "папку"
+    } else {
+        dst_label.as_str()
+    };
+    Some(format!("📁 Добавлено в «{name}»"))
+}
+
+fn apply_dock_merge_to_folder(
+    s: &mut DockHostState,
+    src_dock_id: DockId,
+    src_item_id: u64,
+    dst_dock_id: DockId,
+    dst_item_id: u64,
+) -> Option<String> {
+    if src_dock_id == dst_dock_id && src_item_id == dst_item_id {
+        return None;
+    }
+    let base_dir = s.icons.base_dir().to_path_buf();
+    let f_dir = s.folders_dir();
+    let sc_dir = s.shortcuts_dir();
+    let (src_resolved, src_label, dst_resolved, dst_label) = {
+        let src_cfg = s.configs.iter().find(|c| c.id == src_dock_id)?;
+        let dst_cfg = s.configs.iter().find(|c| c.id == dst_dock_id)?;
+        if src_cfg.lock_items || dst_cfg.lock_items {
+            return None;
+        }
+        let src_it = src_cfg
+            .items
+            .iter()
+            .find(|i| i.id == src_item_id && !i.is_separator())?;
+        let dst_it = dst_cfg
+            .items
+            .iter()
+            .find(|i| i.id == dst_item_id && !i.is_separator())?;
+        (
+            resolve_dock_target(&src_it.target, &base_dir),
+            src_it.label.clone(),
+            resolve_dock_target(&dst_it.target, &base_dir),
+            dst_it.label.clone(),
+        )
+    };
+    let (folder_label, folder_dir) = match create_dock_folder(&f_dir) {
+        Ok(pair) => pair,
+        Err(err) => {
+            emit_worker_log("ERROR", "dock", format!("Создание папки дока: {err}"));
+            return None;
+        }
+    };
+    let dst_pref = (!dst_label.trim().is_empty()).then_some(dst_label.as_str());
+    if let Err(err) = import_path_into_dock_folder_named(&dst_resolved, &folder_dir, dst_pref) {
+        emit_worker_log("ERROR", "dock", format!("Импорт ярлыка в папку: {err}"));
+    }
+    let src_pref = (!src_label.trim().is_empty()).then_some(src_label.as_str());
+    if let Err(err) = import_path_into_dock_folder_named(&src_resolved, &folder_dir, src_pref) {
+        emit_worker_log("ERROR", "dock", format!("Импорт ярлыка в папку: {err}"));
+    }
+    let portable_dir = to_portable_path(&folder_dir, &base_dir);
+    let dst_cfg = s.configs.iter_mut().find(|c| c.id == dst_dock_id)?;
+    let dst_pos = dst_cfg.items.iter().position(|i| i.id == dst_item_id)?;
+    let new_id = dst_cfg.next_item_id();
+    let mut folder_item = DockItem::from_dropped_path(new_id, portable_dir).ok()?;
+    folder_item.label = folder_label.clone();
+    dst_cfg.items[dst_pos] = folder_item;
+    if let Some(src_cfg) = s.configs.iter_mut().find(|c| c.id == src_dock_id) {
+        src_cfg.items.retain(|i| i.id != src_item_id);
+    }
+    s.persist();
+    cleanup_unused_shortcuts(&s.configs, &sc_dir);
+    cleanup_unused_folders(&s.configs, &f_dir);
+    Some(format!("📁 Создана папка «{folder_label}»"))
 }
 
 fn handle_item_drag_cancel() {

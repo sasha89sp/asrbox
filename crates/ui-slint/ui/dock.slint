@@ -67,6 +67,7 @@ component DockTile inherits Rectangle {
     in property <bool> show-running-dot: true;
     in property <bool> launch-anim: true;
     in property <bool> is-dragging: false;
+    in property <bool> is-drop-target: false;
     callback drag-started(int);
     callback drag-moved(int);
     callback drag-ended(int);
@@ -88,19 +89,23 @@ component DockTile inherits Rectangle {
         : (root.label-mode == 2 ? (root.tile-span + 18px) : root.tile-span);
     opacity: root.is-dragging ? 0.34 : 1.0;
     border-radius: root.label-mode == 3 ? 8px : Math.clamp(root.icon-size * 0.22, 8px, 14px);
-    background: ta.pressed
-        ? Theme.press-bg
+    background: root.is-drop-target
+        ? Theme.accent-tint
+        : (ta.pressed
+            ? Theme.press-bg
+            : (ta.has-hover
+                ? Theme.hover-bg
+                : (root.show-frame
+                    ? (Theme.dark-mode ? rgba(255, 255, 255, 0.065) : rgba(255, 255, 255, 0.52))
+                    : transparent)));
+    border-width: root.is-drop-target ? 2px : 1px;
+    border-color: root.is-drop-target
+        ? Theme.accent
         : (ta.has-hover
-            ? Theme.hover-bg
+            ? Theme.border-strong
             : (root.show-frame
-                ? (Theme.dark-mode ? rgba(255, 255, 255, 0.065) : rgba(255, 255, 255, 0.52))
+                ? (Theme.dark-mode ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.14))
                 : transparent));
-    border-width: 1px;
-    border-color: ta.has-hover
-        ? Theme.border-strong
-        : (root.show-frame
-            ? (Theme.dark-mode ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.14))
-            : transparent);
     animate background { duration: 120ms; easing: ease-out; }
 
     ta := TouchArea {
@@ -313,6 +318,7 @@ export component DockWindow inherits Window {
     in property <bool> can-remove-dock: false;
     in property <int> dragging-item-id: -1;
     in property <int> drop-indicator-index: -1;
+    in property <int> drop-target-item-id: -1;
     in property <[SlintDockIconRow]> items: [];
 
     callback drag-window();
@@ -442,6 +448,7 @@ export component DockWindow inherits Window {
                         show-running-dot: root.show-running-dot;
                         launch-anim: root.launch-anim;
                         is-dragging: it.id == root.dragging-item-id;
+                        is-drop-target: it.id == root.drop-target-item-id;
                         drag-started(id) => { root.item-drag-start(id, false); }
                         drag-moved(id) => { root.item-drag-move(id); }
                         drag-ended(id) => { root.item-drag-end(id); }
@@ -574,6 +581,7 @@ export component DockWindow inherits Window {
                         show-running-dot: root.show-running-dot;
                         launch-anim: root.launch-anim;
                         is-dragging: it.id == root.dragging-item-id;
+                        is-drop-target: it.id == root.drop-target-item-id;
                         drag-started(id) => { root.item-drag-start(id, false); }
                         drag-moved(id) => { root.item-drag-move(id); }
                         drag-ended(id) => { root.item-drag-end(id); }

@@ -145,13 +145,20 @@ pub fn edge_to_code(edge: DockEdge) -> u8 {
     }
 }
 
-pub fn compute_dock_item_anchor(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DockItemSlotRect {
+    pub item_id: u64,
+    pub is_separator: bool,
+    pub index: usize,
+    pub rect: PixelRect,
+}
+
+pub fn compute_dock_item_slots(
     cfg: &DockConfig,
-    item_id: u64,
     win_x: i32,
     win_y: i32,
     scale_factor: f64,
-) -> Option<PixelRect> {
+) -> Vec<DockItemSlotRect> {
     let icon = u32::from(cfg.icon_size_px.clamp(24, 128));
     let frame2 = u32::from(cfg.icon_frame_px.min(24)) * 2;
     let pad = u32::from(cfg.padding_px.clamp(4, 48));
@@ -163,62 +170,83 @@ pub fn compute_dock_item_anchor(
         3 => (104, 30),
         _ => (tile_span, tile_span),
     };
+    let settings_span = if lm == 3 { 30 } else { tile_span };
     let horiz = cfg.edge.is_horizontal();
-    let (dock_w, dock_h) = compute_dock_size(cfg);
-    let mut main_pos = pad + 2;
+    let mut content_main = 0u32;
+    let mut count = 0u32;
     if !cfg.locked {
-        main_pos += 16 + gap;
+        content_main += 16;
+        count += 1;
     }
     for it in &cfg.items {
-        let len = if it.is_separator() {
-            10
-        } else if horiz {
-            tile_w
-        } else {
-            tile_h
-        };
-        if it.id == item_id && !it.is_separator() {
-            let sf = scale_factor.max(1.0);
-            let (lx, ly, lw, lh) = if horiz {
-                (main_pos, 0, tile_w, dock_h)
-            } else {
-                (0, main_pos, dock_w, tile_h)
-            };
-            return Some(PixelRect {
-                x: win_x + (f64::from(lx) * sf).round() as i32,
-                y: win_y + (f64::from(ly) * sf).round() as i32,
-                width: (f64::from(lw) * sf).round().max(16.0) as u32,
-                height: (f64::from(lh) * sf).round().max(16.0) as u32,
-            });
-        }
-        main_pos += len + gap;
+        content_main += item_main_len(it, horiz, tile_w, tile_h);
+        count += 1;
     }
-    None
+    if cfg.show_settings_button {
+        content_main += settings_span;
+        count += 1;
+    }
+    if count > 1 {
+        content_main += gap * (count - 1);
+    }
+    let (dock_w, dock_h) = compute_dock_size(cfg);
+    let win_main = if horiz { dock_w } else { dock_h };
+    let inner = win_main.saturating_sub(pad * 2);
+    let mut main_pos = f64::from(pad) + f64::from(inner.saturating_sub(content_main)) * 0.5;
+    if !cfg.locked {
+        main_pos += 16.0 + f64::from(gap);
+    }
+    let sf = scale_factor.max(1.0);
+    let mut out = Vec::with_capacity(cfg.items.len());
+    for (index, it) in cfg.items.iter().enumerate() {
+        let len = item_main_len(it, horiz, tile_w, tile_h);
+        let rect = if horiz {
+            PixelRect {
+                x: win_x + (main_pos * sf).round() as i32,
+                y: win_y,
+                width: (f64::from(len) * sf).round().max(10.0) as u32,
+                height: (f64::from(dock_h) * sf).round().max(16.0) as u32,
+            }
+        } else {
+            PixelRect {
+                x: win_x,
+                y: win_y + (main_pos * sf).round() as i32,
+                width: (f64::from(dock_w) * sf).round().max(16.0) as u32,
+                height: (f64::from(len) * sf).round().max(10.0) as u32,
+            }
+        };
+        out.push(DockItemSlotRect {
+            item_id: it.id,
+            is_separator: it.is_separator(),
+            index,
+            rect,
+        });
+        main_pos += f64::from(len + gap);
+    }
+    out
 }
 
-pub fn hit_test_dock_item(
+fn item_main_len(it: &DockItem, horiz: bool, tile_w: u32, tile_h: u32) -> u32 {
+    if it.is_separator() {
+        10
+    } else if horiz {
+        tile_w
+    } else {
+        tile_h
+    }
+}
+
+pub fn compute_dock_item_anchor(
     cfg: &DockConfig,
+    item_id: u64,
     win_x: i32,
     win_y: i32,
     scale_factor: f64,
-    cursor_x: i32,
-    cursor_y: i32,
-) -> Option<u64> {
-    for it in &cfg.items {
-        if it.is_separator() {
-            continue;
-        }
-        if let Some(r) = compute_dock_item_anchor(cfg, it.id, win_x, win_y, scale_factor) {
-            let inside = cursor_x >= r.x
-                && cursor_y >= r.y
-                && cursor_x < r.x + r.width as i32
-                && cursor_y < r.y + r.height as i32;
-            if inside {
-                return Some(it.id);
-            }
-        }
-    }
-    None
+) -> Option<PixelRect> {
+    compute_dock_item_slots(cfg, win_x, win_y, scale_factor)
+        .into_iter()
+        .find(|s| s.item_id == item_id && !s.is_separator)
+        .map(|s| s.rect)
 }
 
 pub fn build_dock_menu_state(

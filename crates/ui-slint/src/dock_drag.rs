@@ -1,9 +1,9 @@
-use asrbox_mod_dock::{DockConfig, DockId};
+use asrbox_mod_dock::{DockConfig, DockId, DockItem};
 use asrbox_platform_api::{PixelPoint, PixelRect};
 
-use crate::dock_view::compute_dock_size;
+use crate::dock_view::{compute_dock_item_slots, compute_dock_size, DockItemSlotRect};
 
-pub const DRAG_THRESHOLD_PX: i32 = 6;
+pub const DRAG_THRESHOLD_PX: i32 = 10;
 const DROP_MARGIN_LOGICAL: f64 = 36.0;
 
 #[derive(Debug, Clone)]
@@ -12,6 +12,7 @@ pub struct DockItemDragState {
     pub item_id: u64,
     pub item_label: String,
     pub is_separator: bool,
+    pub is_folder: bool,
     pub start_screen: PixelPoint,
     pub active: bool,
 }
@@ -30,8 +31,23 @@ pub enum DropTarget {
         dock_id: DockId,
         insert_index: usize,
     },
+    IntoFolder {
+        dock_id: DockId,
+        target_item_id: u64,
+    },
+    MergeToFolder {
+        dock_id: DockId,
+        target_item_id: u64,
+    },
     LockedDock,
     Delete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalDropTarget {
+    IntoFolder { target_item_id: u64 },
+    MergeToFolder { target_item_id: u64 },
+    InsertAt { insert_index: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +64,7 @@ impl DockItemDragState {
         item_id: u64,
         item_label: String,
         is_separator: bool,
+        is_folder: bool,
         start_screen: PixelPoint,
     ) -> Self {
         Self {
@@ -55,6 +72,7 @@ impl DockItemDragState {
             item_id,
             item_label,
             is_separator,
+            is_folder,
             start_screen,
             active: false,
         }
@@ -76,13 +94,18 @@ impl DockItemDragState {
     }
 }
 
-pub fn find_drop_target(
+pub fn find_drop_target<F>(
     configs: &[DockConfig],
     bounds: &[DockWindowBounds],
+    drag: &DockItemDragState,
     cursor: PixelPoint,
-) -> DropTarget {
-    let mut best: Option<(i32, DockId, usize, bool)> = None;
-    for b in bounds {
+    is_folder: F,
+) -> DropTarget
+where
+    F: Fn(&DockItem) -> bool,
+{
+    let mut best: Option<(i32, &DockConfig, DockWindowBounds)> = None;
+    for &b in bounds {
         let Some(cfg) = configs.iter().find(|c| c.id == b.dock_id && c.enabled) else {
             continue;
         };
@@ -90,25 +113,115 @@ pub fn find_drop_target(
         let rect = dock_screen_rect(cfg, b.x, b.y, sf);
         let dist = rect_distance(rect, cursor);
         let margin = (DROP_MARGIN_LOGICAL * sf).round() as i32;
-        if dist <= margin {
-            let idx = compute_insert_index(cfg, b.x, b.y, sf, cursor);
-            let better = match best {
-                None => true,
-                Some((best_d, _, _, _)) => dist < best_d,
-            };
-            if better {
-                best = Some((dist, cfg.id, idx, cfg.lock_items));
-            }
+        if dist <= margin && best.is_none_or(|(bd, _, _)| dist < bd) {
+            best = Some((dist, cfg, b));
         }
     }
-    match best {
-        Some((_, _, _, true)) => DropTarget::LockedDock,
-        Some((_, dock_id, insert_index, false)) => DropTarget::Dock {
-            dock_id,
-            insert_index,
-        },
-        None => DropTarget::Delete,
+    let Some((dist, cfg, b)) = best else {
+        return DropTarget::Delete;
+    };
+    if cfg.lock_items {
+        return DropTarget::LockedDock;
     }
+    let sf = b.scale_factor.max(1.0);
+    let slots = compute_dock_item_slots(cfg, b.x, b.y, sf);
+    let can_nest = dist == 0 && !drag.is_separator && !drag.is_folder;
+    if can_nest {
+        let skip_id = (cfg.id == drag.source_dock_id).then_some(drag.item_id);
+        let hit = detect_slot_center_action(cfg, &slots, cursor, skip_id, 0.18, 0.25, &is_folder);
+        if let Some(hit) = hit {
+            return match hit {
+                SlotAction::IntoFolder(target_item_id) => DropTarget::IntoFolder {
+                    dock_id: cfg.id,
+                    target_item_id,
+                },
+                SlotAction::MergeToFolder(target_item_id) => DropTarget::MergeToFolder {
+                    dock_id: cfg.id,
+                    target_item_id,
+                },
+            };
+        }
+    }
+    DropTarget::Dock {
+        dock_id: cfg.id,
+        insert_index: compute_insert_index(cfg, &slots, cursor),
+    }
+}
+
+pub fn find_external_drop_target<F>(
+    cfg: &DockConfig,
+    win_x: i32,
+    win_y: i32,
+    scale_factor: f64,
+    cursor: PixelPoint,
+    is_folder: F,
+) -> ExternalDropTarget
+where
+    F: Fn(&DockItem) -> bool,
+{
+    let sf = scale_factor.max(1.0);
+    let slots = compute_dock_item_slots(cfg, win_x, win_y, sf);
+    let hit = detect_slot_center_action(cfg, &slots, cursor, None, 0.12, 0.22, &is_folder);
+    if let Some(hit) = hit {
+        return match hit {
+            SlotAction::IntoFolder(target_item_id) => {
+                ExternalDropTarget::IntoFolder { target_item_id }
+            }
+            SlotAction::MergeToFolder(target_item_id) => {
+                ExternalDropTarget::MergeToFolder { target_item_id }
+            }
+        };
+    }
+    ExternalDropTarget::InsertAt {
+        insert_index: compute_insert_index(cfg, &slots, cursor),
+    }
+}
+
+enum SlotAction {
+    IntoFolder(u64),
+    MergeToFolder(u64),
+}
+
+fn detect_slot_center_action<F>(
+    cfg: &DockConfig,
+    slots: &[DockItemSlotRect],
+    cursor: PixelPoint,
+    skip_item_id: Option<u64>,
+    folder_edge_frac: f64,
+    icon_edge_frac: f64,
+    is_folder: &F,
+) -> Option<SlotAction>
+where
+    F: Fn(&DockItem) -> bool,
+{
+    let horiz = cfg.edge.is_horizontal();
+    for slot in slots {
+        if slot.is_separator || skip_item_id == Some(slot.item_id) {
+            continue;
+        }
+        if !rect_contains(slot.rect, cursor) {
+            continue;
+        }
+        let (start, len, cur) = if horiz {
+            (slot.rect.x, slot.rect.width as i32, cursor.x)
+        } else {
+            (slot.rect.y, slot.rect.height as i32, cursor.y)
+        };
+        if len <= 0 {
+            continue;
+        }
+        let frac = f64::from(cur - start) / f64::from(len);
+        let target_item = cfg.items.get(slot.index)?;
+        if is_folder(target_item) {
+            if frac >= folder_edge_frac && frac <= 1.0 - folder_edge_frac {
+                return Some(SlotAction::IntoFolder(slot.item_id));
+            }
+        } else if frac >= icon_edge_frac && frac <= 1.0 - icon_edge_frac {
+            return Some(SlotAction::MergeToFolder(slot.item_id));
+        }
+        return None;
+    }
+    None
 }
 
 pub fn apply_item_drop(
@@ -118,7 +231,9 @@ pub fn apply_item_drop(
     target: DropTarget,
 ) -> DropOutcome {
     match target {
-        DropTarget::LockedDock => DropOutcome::NoOp,
+        DropTarget::LockedDock
+        | DropTarget::IntoFolder { .. }
+        | DropTarget::MergeToFolder { .. } => DropOutcome::NoOp,
         DropTarget::Delete => {
             let Some(src) = configs.iter_mut().find(|c| c.id == source_dock_id) else {
                 return DropOutcome::NoOp;
@@ -211,6 +326,10 @@ fn dock_screen_rect(cfg: &DockConfig, win_x: i32, win_y: i32, sf: f64) -> PixelR
     }
 }
 
+fn rect_contains(r: PixelRect, pt: PixelPoint) -> bool {
+    pt.x >= r.x && pt.y >= r.y && pt.x < r.x + r.width as i32 && pt.y < r.y + r.height as i32
+}
+
 fn rect_distance(r: PixelRect, pt: PixelPoint) -> i32 {
     let x1 = r.x + r.width as i32;
     let y1 = r.y + r.height as i32;
@@ -231,46 +350,18 @@ fn rect_distance(r: PixelRect, pt: PixelPoint) -> i32 {
     dx.max(dy)
 }
 
-pub fn compute_insert_index(
-    cfg: &DockConfig,
-    win_x: i32,
-    win_y: i32,
-    scale_factor: f64,
-    cursor: PixelPoint,
-) -> usize {
-    let icon = u32::from(cfg.icon_size_px.clamp(24, 128));
-    let frame2 = u32::from(cfg.icon_frame_px.min(24)) * 2;
-    let pad = u32::from(cfg.padding_px.clamp(4, 48));
-    let gap = u32::from(cfg.item_spacing_px.min(48));
-    let lm = cfg.label_mode.to_index();
-    let tile_span = icon + frame2;
-    let (tile_w, tile_h) = match lm {
-        2 => (tile_span.max(58), tile_span + 18),
-        3 => (104, 30),
-        _ => (tile_span, tile_span),
-    };
+fn compute_insert_index(cfg: &DockConfig, slots: &[DockItemSlotRect], pt: PixelPoint) -> usize {
     let horiz = cfg.edge.is_horizontal();
-    let sf = scale_factor.max(1.0);
-    let cursor_main = if horiz { cursor.x } else { cursor.y };
-    let origin_main = if horiz { win_x } else { win_y };
-    let mut main_pos = pad + 2;
-    if !cfg.locked {
-        main_pos += 16 + gap;
-    }
-    for (idx, it) in cfg.items.iter().enumerate() {
-        let len = if it.is_separator() {
-            10
-        } else if horiz {
-            tile_w
+    let cursor_main = if horiz { pt.x } else { pt.y };
+    for slot in slots {
+        let mid = if horiz {
+            slot.rect.x + (slot.rect.width as i32) / 2
         } else {
-            tile_h
+            slot.rect.y + (slot.rect.height as i32) / 2
         };
-        let mid_logical = f64::from(main_pos) + f64::from(len) * 0.5;
-        let mid_phys = origin_main + (mid_logical * sf).round() as i32;
-        if cursor_main < mid_phys {
-            return idx;
+        if cursor_main < mid {
+            return slot.index;
         }
-        main_pos += len + gap;
     }
     cfg.items.len()
 }
@@ -278,8 +369,6 @@ pub fn compute_insert_index(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-
-    use asrbox_mod_dock::DockItem;
 
     use super::*;
 
@@ -328,5 +417,64 @@ mod tests {
         let out3 = apply_item_drop(&mut cfgs, 2, moved_id, DropTarget::Delete);
         assert_eq!(out3, DropOutcome::Deleted);
         assert_eq!(cfgs[1].items.len(), 1);
+    }
+
+    #[test]
+    fn center_drop_merges_or_enters_folder_and_edge_inserts() {
+        let cfg = sample_dock(1, &["App", "Folder"]);
+        let slots = compute_dock_item_slots(&cfg, 100, 200, 1.0);
+        let app_slot = slots[0].rect;
+        let fld_slot = slots[1].rect;
+        let is_folder = |it: &DockItem| it.label == "Folder";
+
+        let app_center = PixelPoint {
+            x: app_slot.x + (app_slot.width as i32) / 2,
+            y: app_slot.y + (app_slot.height as i32) / 2,
+        };
+        assert_eq!(
+            find_external_drop_target(&cfg, 100, 200, 1.0, app_center, is_folder),
+            ExternalDropTarget::MergeToFolder { target_item_id: 1 }
+        );
+
+        let fld_center = PixelPoint {
+            x: fld_slot.x + (fld_slot.width as i32) / 2,
+            y: fld_slot.y + (fld_slot.height as i32) / 2,
+        };
+        assert_eq!(
+            find_external_drop_target(&cfg, 100, 200, 1.0, fld_center, is_folder),
+            ExternalDropTarget::IntoFolder { target_item_id: 2 }
+        );
+
+        let left_edge = PixelPoint {
+            x: app_slot.x + 2,
+            y: app_slot.y + (app_slot.height as i32) / 2,
+        };
+        assert_eq!(
+            find_external_drop_target(&cfg, 100, 200, 1.0, left_edge, is_folder),
+            ExternalDropTarget::InsertAt { insert_index: 0 }
+        );
+
+        let drag = DockItemDragState::begin(
+            1,
+            1,
+            "App".to_owned(),
+            false,
+            false,
+            PixelPoint { x: 0, y: 0 },
+        );
+        let bounds = [DockWindowBounds {
+            dock_id: 1,
+            x: 100,
+            y: 200,
+            scale_factor: 1.0,
+        }];
+        let cfgs = [cfg];
+        assert_eq!(
+            find_drop_target(&cfgs, &bounds, &drag, fld_center, is_folder),
+            DropTarget::IntoFolder {
+                dock_id: 1,
+                target_item_id: 2,
+            }
+        );
     }
 }
