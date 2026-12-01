@@ -324,7 +324,8 @@ mod tests {
         let labels2: Vec<&str> = cfgs[1].items.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(labels2, vec!["B", "X"]);
 
-        let out3 = apply_item_drop(&mut cfgs, 2, cfgs[1].items[0].id, DropTarget::Delete);
+        let moved_id = cfgs[1].items[0].id;
+        let out3 = apply_item_drop(&mut cfgs, 2, moved_id, DropTarget::Delete);
         assert_eq!(out3, DropOutcome::Deleted);
         assert_eq!(cfgs[1].items.len(), 1);
     }
