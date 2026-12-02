@@ -156,8 +156,8 @@ pub(crate) fn resolve_lnk_virtual_shell_target(lnk_path: &Path) -> Option<String
             CoTaskMemFree(Some(pidl.cast()));
             let raw = parsed?;
             let trimmed = raw.trim();
-            let is_virtual = trimmed.starts_with("::{")
-                || trimmed.to_ascii_lowercase().starts_with("shell:");
+            let is_virtual =
+                trimmed.starts_with("::{") || trimmed.to_ascii_lowercase().starts_with("shell:");
             is_virtual.then(|| trimmed.to_owned())
         })();
         if need_uninit {

@@ -200,13 +200,7 @@ pub(crate) fn render_folder_popup(
             let is_hot = hovered_tile == Some(slot.entry_index);
             let is_drag = dragging_tile == Some(slot.entry_index);
             draw_tile(
-                &mut bgra,
-                &mut texts,
-                slot.rect,
-                entry,
-                palette,
-                is_hot,
-                is_drag,
+                &mut bgra, &mut texts, slot.rect, entry, palette, is_hot, is_drag,
             );
         }
     }

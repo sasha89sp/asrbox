@@ -1,9 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use asrbox_platform_api::{
-    FluentMenuItem, FluentMenuSpec, FluentPalette, PixelPoint, PixelRect,
-};
+use asrbox_platform_api::{FluentMenuItem, FluentMenuSpec, FluentPalette, PixelPoint, PixelRect};
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 
 use crate::fluent_menu::show_fluent_menu;

@@ -18,12 +18,10 @@ use windows::Win32::UI::Controls::Dialogs::{
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, SHOpenFolderAndSelectItems,
-    ShellExecuteExW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SEE_MASK_ASYNCOK,
-    SEE_MASK_NOZONECHECKS, SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
+    ShellExecuteExW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SEE_MASK_ASYNCOK, SEE_MASK_NOZONECHECKS,
+    SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL,
-};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
 
 use crate::icons_lnk::resolve_lnk_virtual_shell_target;
 use crate::running::resolve_lnk_target;
@@ -164,7 +162,11 @@ fn spawn_detached(cmd: &mut Command) -> bool {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn().is_ok() {
+    if cmd
+        .creation_flags(CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+        .is_ok()
+    {
         return true;
     }
     cmd.creation_flags(0).spawn().is_ok()

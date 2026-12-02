@@ -170,12 +170,8 @@ pub(crate) fn show_folder_popup_interactive(
                 display_name,
                 screen_pt,
             } => {
-                let cmd = show_folder_entry_context_menu(
-                    hinstance,
-                    screen_pt,
-                    can_move_source,
-                    palette,
-                )?;
+                let cmd =
+                    show_folder_entry_context_menu(hinstance, screen_pt, can_move_source, palette)?;
                 match cmd {
                     FolderEntryCmd::None => return Ok(FolderPopupOutcome::None),
                     FolderEntryCmd::Open => return Ok(FolderPopupOutcome::Launch(entry_path)),
@@ -255,14 +251,7 @@ fn run_folder_popup_once(
     };
 
     let frame = render_folder_popup(
-        &title,
-        &entries,
-        &layout,
-        &palette,
-        None,
-        None,
-        false,
-        false,
+        &title, &entries, &layout, &palette, None, None, false, false,
     )?;
     let win_rect = PixelRect {
         x: origin.x,
