@@ -565,9 +565,7 @@ fn on_left_up(pt: PixelPoint) {
         let Ok(mut guard) = c.try_borrow_mut() else {
             return None;
         };
-        let Some(s) = guard.as_mut() else {
-            return None;
-        };
+        let s = guard.as_mut()?;
         if let Some(drag) = s.drag.take().filter(|d| d.active) {
             let panel_rect = panel_screen_rect(s.origin, &s.layout);
             if rect_contains(panel_rect, screen_pt) {
@@ -697,9 +695,7 @@ fn on_mouse_move(hwnd: HWND, pt: PixelPoint) {
         let Ok(mut guard) = c.try_borrow_mut() else {
             return None;
         };
-        let Some(s) = guard.as_mut() else {
-            return None;
-        };
+        let s = guard.as_mut()?;
         if let Some(drag) = s.drag {
             let dx = (screen_pt.x - drag.start_screen.x).abs();
             let dy = (screen_pt.y - drag.start_screen.y).abs();
