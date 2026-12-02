@@ -43,6 +43,7 @@ use crate::window::{lparam_point, WM_MOUSELEAVE};
 const MAX_FOLDER_ENTRIES: usize = 24;
 const DRAG_THRESHOLD_PX: i32 = 10;
 
+#[derive(Clone, Copy)]
 struct DragTileState {
     entry_index: usize,
     start_screen: PixelPoint,
@@ -699,18 +700,20 @@ fn on_mouse_move(hwnd: HWND, pt: PixelPoint) {
         let Some(s) = guard.as_mut() else {
             return None;
         };
-        if let Some(ref mut drag) = s.drag {
+        if let Some(drag) = s.drag {
             let dx = (screen_pt.x - drag.start_screen.x).abs();
             let dy = (screen_pt.y - drag.start_screen.y).abs();
-            if !drag.active && (dx >= DRAG_THRESHOLD_PX || dy >= DRAG_THRESHOLD_PX) {
-                drag.active = true;
+            let now_active = drag.active || dx >= DRAG_THRESHOLD_PX || dy >= DRAG_THRESHOLD_PX;
+            if !drag.active && now_active {
+                if let Some(cur) = s.drag.as_mut() {
+                    cur.active = true;
+                }
                 repaint_popup(s);
             }
-            if drag.active {
-                let entry_idx = drag.entry_index;
+            if now_active {
                 let name = s
                     .entries
-                    .get(entry_idx)
+                    .get(drag.entry_index)
                     .map(|e| e.name.as_str())
                     .unwrap_or("элемент");
                 let panel_rect = panel_screen_rect(s.origin, &s.layout);

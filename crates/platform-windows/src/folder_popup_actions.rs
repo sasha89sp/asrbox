@@ -54,7 +54,7 @@ pub(crate) fn show_folder_entry_context_menu(
     palette: FluentPalette,
 ) -> Result<FolderEntryCmd, String> {
     let spec = FluentMenuSpec {
-        quick_row: Vec::new(),
+        quick_actions: Vec::new(),
         items: vec![
             act(CMD_ENTRY_OPEN, "Открыть", Some("▶"), true),
             act(
