@@ -141,6 +141,13 @@ pub fn query_running_exe_names() -> std::collections::HashSet<String> {
 }
 
 #[cfg(windows)]
+pub fn query_running_exe_paths_for(
+    filter_basenames: &std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    running::query_running_exe_paths_for(filter_basenames)
+}
+
+#[cfg(windows)]
 pub fn resolve_target_exe_name(path: &std::path::Path) -> Option<String> {
     running::resolve_target_exe_name(path)
 }

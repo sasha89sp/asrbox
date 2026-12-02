@@ -421,7 +421,7 @@ fn extract_expanded_path(buf: &[u16]) -> Option<PathBuf> {
     Some(PathBuf::from(expanded))
 }
 
-fn expand_env_vars(raw: &str) -> String {
+pub(crate) fn expand_env_vars(raw: &str) -> String {
     if !raw.contains('%') {
         return raw.to_owned();
     }

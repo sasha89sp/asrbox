@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use asrbox_platform_api::PixelRect;
+use asrbox_platform_api::{PixelPoint, PixelRect};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,6 +23,7 @@ struct DismissTarget {
     sub_rect: Option<PixelRect>,
     drag_friendly: bool,
     down_outside: bool,
+    last_dismiss_click: Option<PixelPoint>,
 }
 
 static DISMISS_TARGET: Mutex<DismissTarget> = Mutex::new(DismissTarget {
@@ -36,10 +37,18 @@ static DISMISS_TARGET: Mutex<DismissTarget> = Mutex::new(DismissTarget {
     sub_rect: None,
     drag_friendly: false,
     down_outside: false,
+    last_dismiss_click: None,
 });
 
 pub(crate) fn is_fluent_menu_open() -> bool {
     MENU_OPEN.load(Ordering::Acquire)
+}
+
+pub(crate) fn last_menu_dismiss_click() -> Option<PixelPoint> {
+    DISMISS_TARGET
+        .lock()
+        .ok()
+        .and_then(|t| t.last_dismiss_click)
 }
 
 pub(crate) struct MenuOutsideHookGuard {
@@ -63,6 +72,7 @@ impl MenuOutsideHookGuard {
             target.sub_rect = None;
             target.drag_friendly = drag_friendly;
             target.down_outside = false;
+            target.last_dismiss_click = None;
         }
         // SAFETY: Installing a scoped WH_MOUSE_LL hook with static callback; unhooked on Drop.
         let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), None, 0).ok() };
@@ -136,20 +146,26 @@ unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARA
                     return None;
                 }
                 let inside = is_inside_target(&t, info.pt.x, info.pt.y);
-                if !t.drag_friendly {
-                    return (!is_lbtn_up && !inside).then_some(t.hwnd_raw);
-                }
-                if is_other_down {
+                let result = if !t.drag_friendly {
+                    (!is_lbtn_up && !inside).then_some(t.hwnd_raw)
+                } else if is_other_down {
                     t.down_outside = false;
-                    return (!inside).then_some(t.hwnd_raw);
-                }
-                if is_lbtn_down {
+                    (!inside).then_some(t.hwnd_raw)
+                } else if is_lbtn_down {
                     t.down_outside = !inside;
-                    return None;
+                    None
+                } else {
+                    let should_close = t.down_outside && !inside;
+                    t.down_outside = false;
+                    should_close.then_some(t.hwnd_raw)
+                };
+                if result.is_some() {
+                    t.last_dismiss_click = Some(PixelPoint {
+                        x: info.pt.x,
+                        y: info.pt.y,
+                    });
                 }
-                let should_close = t.down_outside && !inside;
-                t.down_outside = false;
-                should_close.then_some(t.hwnd_raw)
+                result
             });
             if let Some(raw) = dismiss_hwnd {
                 let hwnd = HWND(raw as *mut c_void);

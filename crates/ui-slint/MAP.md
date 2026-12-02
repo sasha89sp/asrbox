@@ -10,7 +10,7 @@
 | `src/lib.rs` | Экспорт `run_settings_window`, `run_notes_window`, `run_widgets_host`, `run_dock_host`, `run_tray_menu_host`, `selftest_slint_ipc` |
 | `src/generated.rs` | Изолированный модуль для макроса `slint::include_modules!()` |
 | `src/vibrancy.rs` | Выбор `winit`-бэкенда, DWM-скругления, `LWA_ALPHA`, `WS_EX_TOOLWINDOW`/`ITaskbarList` скрытие из панели задач, атомарный `set_window_bounds`, `window_outer_pos`, `winit_scale_factor`, `focus_window`, 8-сторонний ресайз и хуки |
-| `src/win_os.rs` | Кроссплатформенный фасад над `platform-windows` (`DockDropZone`, `FolderPopupOutcome`, `virtual_screen_rect`, `cursor_screen_pos`, `pick_multi_files`, `import_path_into_dock_folder*`, `show_dock_tooltip`/`hide_dock_tooltip`, `resolve_simple_lnk_exe`, WinHTTP, CredMgr, shell, running, icons, нативные Fluent-попапы) и `WorkerMsg` |
+| `src/win_os.rs` | Кроссплатформенный фасад над `platform-windows` (`DockDropZone`, `FolderPopupOutcome`, `running_exe_paths`, `virtual_screen_rect`, `cursor_screen_pos`, `pick_multi_files`, `import_path_into_dock_folder*`, `show_dock_tooltip`/`hide_dock_tooltip`, `resolve_simple_lnk_exe`, WinHTTP, CredMgr, shell, running, icons, нативные Fluent-попапы) и `WorkerMsg` |
 | `src/ipc_proto.rs` | Протоколы `UI_CMD`, `STATUS` (вкл. живые логи диагностики) и `SHOW` (`TrayShowPayload`) + unit-тесты |
 | `src/settings_state.rs` | Ленивая синхронизация активной вкладки Настроек, темы, поиска, аккордеонов, бэкапа, синхронизации, живой диагностики и `load_changelog_into_ui` |
 | `src/settings_state_tabs.rs` | Загрузка состояния вкладок Док-панели (вкл. `icon_frame_px`), Виджеты и Игровой оверлей |
@@ -26,7 +26,7 @@
 | `src/widgets_calendar.rs` | Контроллер `CalendarWindow`, кэш + WinHTTP `.ics`, фильтры периодов, нативное Fluent ПКМ-меню, 8-сторонний ресайз |
 | `src/dock_icons.rs` | Кэш 128px Windows-иконок RGBA -> `slint::Image`, кэш имён `.exe` (`resolve_cached_exe_name`) и резолв портативных путей через `resolve_portable_path` |
 | `src/dock_drag.rs` | Логика drag-and-drop элементов дока и внешних файлов: порог 10 px, `dock_screen_rect`, `compute_dock_insert_index`, центрированные слоты, слияние в папку (`MergeToFolder`), вложение в папку (`IntoFolder`), вставка рядом, перенос между панелями и удаление (> 36 px) |
-| `src/dock_runner.rs` | Хост `--worker dock`: окна в event-loop, портативные пути, единый drag-and-drop (внутрь/между доками, с рабочего стола, из открытых папок дока на док и на рабочий стол), веерный попап только для портативных папок `data/folders/` (обычные папки сразу открываются в Проводнике), переименование в доке и внутри папок (`DockRenameDialog`), внешние тултипы и ПКМ-меню |
+| `src/dock_runner.rs` | Хост `--worker dock`: окна в event-loop, портативные пути, единый drag-and-drop (внутрь/между доками, с рабочего стола, из открытых папок дока на док и на рабочий стол), точный индикатор запущенных программ по полному пути `.exe` (`collect_tracked_exe_basenames` + `running_exe_paths`), веерный попап только для портативных папок `data/folders/`, переименование (`DockRenameDialog`), внешние тултипы и ПКМ-меню |
 | `src/dock_view.rs` | DPI-aware расчёт геометрии дока (`compute_dock_size`, `compute_dock_rect`), центрированных слотов (`compute_dock_item_slots`, `compute_dock_item_anchor`), 4 режима `DockLabelMode`, синхронизация модели, `build_dock_menu_state` и `apply_native_dock_action` |
 | `src/tray_runner.rs` | Фолбэк-хост `--ui-tray` для `TrayMenuWindow` с привязкой к work-area и автоскрытием |
 

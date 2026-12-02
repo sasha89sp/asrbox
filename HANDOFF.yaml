@@ -3,12 +3,11 @@ updated: 2026-12-02
 spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, DK-001]
 atlas_updated: true
 last_session:
-  goal: "Убрать 10-секундную задержку открытия «Моего компьютера»/«Корзины», добавить перетаскивание и ПКМ-меню внутри открытых папок дока (с сохранением пустой папки) и открывать обычные папки диска сразу в Проводнике"
+  goal: "Исправить вытягивание ярлыков из открытых папок дока, оставить папку открытой под ПКМ-меню и различать несколько портативных копий одного приложения по полному пути .exe"
   done:
-    - "Мгновенный запуск системных значков: добавлен resolve_lnk_virtual_shell_target (IShellLinkW::GetIDList + SHGetNameFromIDList) в icons_lnk.rs; detached-запуск spawn_detached (Stdio::null + CREATE_BREAKAWAY_FROM_JOB + AllowSetForegroundWindow) и неблокирующий ShellExecuteExW(SEE_MASK_ASYNCOK | SEE_MASK_NOZONECHECKS) в shell.rs"
-    - "Интерактивные папки дока: новый модуль folder_popup_actions.rs (DockDropZone, FolderPopupOutcome, нативное Fluent ПКМ-меню элемента внутри папки, удаление файла), перетаскивание плиток в folder_popup.rs (порог 10 px, вынос на док с подсказкой, удаление вытягиванием на рабочий стол с live-обновлением, приглушение плитки в folder_popup_render.rs)"
-    - "Интеграция в Slint-док: обновлён show_folder_native_popup (slint_host.rs, win_os.rs), экспортированы dock_screen_rect и compute_dock_insert_index (dock_drag.rs), в dock_runner.rs обработаны MoveToDock (с сохранением пустой папки) и RenameEntry (через DockRenameDialog)"
-    - "Обычные папки диска: is_dock_item_folder и handle_launch_item проверяют is_inside_dir(&resolved, folders_dir) — обычные каталоги вне data/folders/ открываются напрямую в Проводнике Windows"
+    - "folder_popup.rs: в on_left_up состояние s.drag.take() извлекается ДО ReleaseCapture() (синхронный WM_CAPTURECHANGED больше не сбрасывает drag перед завершением переноса на док / удаления на рабочий стол)"
+    - "folder_popup.rs + fluent_menu_hook.rs: ПКМ-меню плитки выполняется поверх открытого попапа папки (hook_guard перенесён в FolderPopupSession, добавлен флаг in_context_menu и last_menu_dismiss_click()); удаление из ПКМ обновляет сетку на месте, Esc/клик внутри папки оставляют её открытой"
+    - "running.rs + lib.rs + icons_lnk.rs + win_os.rs + dock_runner.rs: индикатор запущенных программ и focus_running_window переведены с имени .exe на полный нормализованный путь (QueryFullProcessImageNameW с предфильтром имён с дока в query_running_exe_paths_for + unit-тест portable_instances_produce_distinct_normalized_paths)"
     - "Обновлены MAP.md (platform-windows, ui-slint), CHANGELOG.md и HANDOFF.yaml"
   not_done:
     - "Прогон GitHub Actions (.github/workflows/ci.yml) на windows-latest и ручная проверка на Windows 11"
@@ -17,12 +16,12 @@ last_session:
     tests: false
     manual_run: false
 open_bugs: [BUG-003, BUG-004, BUG-005, BUG-006, BUG-007, BUG-008, BUG-009, BUG-010, BUG-011, BUG-012, BUG-013]
-next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check и --selftest; затем проверить на Windows 11 мгновенное открытие «Моего компьютера»/«Корзины», вытягивание и ПКМ-меню в открытых папках дока, сохранение пустой папки и открытие обычных папок в Проводнике"
+next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check и --selftest; затем проверить на Windows 11 вытягивание из открытой папки на док/рабочий стол, ПКМ внутри папки без её закрытия и раздельную индикацию/запуск нескольких портативных копий Telegram.exe"
 touched_files:
   - CHANGELOG.md, HANDOFF.yaml
   - crates/{platform-windows,ui-slint}/MAP.md
-  - crates/platform-windows/src/{lib,icons_lnk,shell,slint_host,folder_popup,folder_popup_actions,folder_popup_render}.rs
-  - crates/ui-slint/src/{win_os,dock_drag,dock_runner}.rs
+  - crates/platform-windows/src/{lib,fluent_menu_hook,folder_popup,icons_lnk,running}.rs
+  - crates/ui-slint/src/{win_os,dock_runner}.rs
 warnings:
   - "Сборка и тесты не запускались локально (отсутствует cargo); требуется прогон GitHub Actions windows-latest и ручная проверка на Windows 11"
 ideas:

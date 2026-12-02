@@ -43,7 +43,7 @@ use crate::win_os::{
     activate_or_launch, cursor_screen_pos, emit_config_changed, emit_open_settings,
     emit_worker_log, emit_worker_msg, hide_dock_tooltip, import_path_into_dock_folder,
     import_path_into_dock_folder_named, is_parent_alive, open_item_location, open_text_file,
-    pick_icon_file, pick_multi_files, primary_work_area, resolve_simple_lnk_exe, running_exe_names,
+    pick_icon_file, pick_multi_files, primary_work_area, resolve_simple_lnk_exe, running_exe_paths,
     show_dock_native_menu, show_dock_tooltip, show_folder_native_popup, virtual_screen_rect,
     DockDropZone, FolderPopupOutcome,
 };
@@ -147,6 +147,9 @@ pub fn run_dock_host(
         let _ = save_docks_to_file(&paths.docks_cfg, &configs, app_version);
         cleanup_unused_shortcuts(&configs, &sc_dir);
     }
+    let mut icons = DockIconCache::new(base_dir);
+    let basenames = collect_tracked_exe_basenames(&configs, &mut icons);
+    let running_exes = running_exe_paths(&basenames);
     let state = DockHostState {
         paths,
         app_version: app_version.to_owned(),
@@ -157,8 +160,8 @@ pub fn run_dock_host(
         configs,
         windows: HashMap::new(),
         rename_dialog: None,
-        icons: DockIconCache::new(base_dir),
-        running_exes: running_exe_names(),
+        icons,
+        running_exes,
         drag_active_until: HashMap::new(),
         item_drag: None,
     };
@@ -1043,8 +1046,40 @@ fn open_dock_item_folder(dock_id: DockId, item_id: u64) {
     }
 }
 
+fn collect_tracked_exe_basenames(
+    configs: &[DockConfig],
+    icons: &mut DockIconCache,
+) -> HashSet<String> {
+    let base_dir = icons.base_dir().to_path_buf();
+    let mut names = HashSet::new();
+    for cfg in configs {
+        if !cfg.enabled || !cfg.show_running_indicator {
+            continue;
+        }
+        for it in &cfg.items {
+            if it.is_separator() {
+                continue;
+            }
+            let resolved = resolve_dock_target(&it.target, &base_dir);
+            if let Some(full) = icons.resolve_cached_exe_name(&resolved) {
+                if let Some(base) = full.rsplit('\\').next().filter(|s| !s.is_empty()) {
+                    names.insert(base.to_owned());
+                }
+            }
+        }
+    }
+    names
+}
+
 fn refresh_running_dots() {
-    let fresh = running_exe_names();
+    let basenames = DOCK_HOST.with(|slot| {
+        let mut g = slot.borrow_mut();
+        let Some(s) = g.as_mut() else {
+            return HashSet::new();
+        };
+        collect_tracked_exe_basenames(&s.configs, &mut s.icons)
+    });
+    let fresh = running_exe_paths(&basenames);
     DOCK_HOST.with(|slot| {
         let mut g = slot.borrow_mut();
         let Some(s) = g.as_mut().filter(|s| s.running_exes != fresh) else {

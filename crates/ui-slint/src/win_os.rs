@@ -185,12 +185,12 @@ pub fn activate_or_launch(_path: &Path, _focus_running: bool) -> Result<bool, St
 }
 
 #[cfg(windows)]
-pub fn running_exe_names() -> HashSet<String> {
-    asrbox_platform_windows::query_running_exe_names()
+pub fn running_exe_paths(filter_basenames: &HashSet<String>) -> HashSet<String> {
+    asrbox_platform_windows::query_running_exe_paths_for(filter_basenames)
 }
 
 #[cfg(not(windows))]
-pub fn running_exe_names() -> HashSet<String> {
+pub fn running_exe_paths(_filter_basenames: &HashSet<String>) -> HashSet<String> {
     HashSet::new()
 }
 

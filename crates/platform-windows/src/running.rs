@@ -21,44 +21,41 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, SW_RESTORE, SW_SHOW, WS_EX_TOOLWINDOW,
 };
 
-use crate::icons_lnk::{is_system_command_host, lnk_has_arguments};
+use crate::icons_lnk::{expand_env_vars, is_system_command_host, lnk_has_arguments};
 use crate::shell::{encode_wide_str, launch_path};
 
 pub(crate) fn resolve_target_exe_name(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     if ext == "exe" {
-        return path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase());
+        return normalize_exe_path(path);
     }
     if ext == "lnk" {
         let resolved = resolve_lnk_target(path)?;
         let res_ext = resolved.extension()?.to_string_lossy().to_ascii_lowercase();
         if res_ext == "exe" {
-            return resolved
-                .file_name()
-                .map(|n| n.to_string_lossy().to_ascii_lowercase());
+            return normalize_exe_path(&resolved);
         }
     }
     None
 }
 
 pub(crate) fn query_running_exe_names() -> HashSet<String> {
-    let mut names = query_process_exe_names();
-    names.remove("explorer.exe");
-    let ptr = &mut names as *mut HashSet<String> as isize;
-    // SAFETY: EnumWindows invokes callback synchronously while `names` is alive on the stack.
-    unsafe {
-        let _ = EnumWindows(Some(collect_running_cb), LPARAM(ptr));
+    query_running_exe_paths_internal(None)
+}
+
+pub(crate) fn query_running_exe_paths_for(filter_basenames: &HashSet<String>) -> HashSet<String> {
+    if filter_basenames.is_empty() {
+        return HashSet::new();
     }
-    names
+    query_running_exe_paths_internal(Some(filter_basenames))
 }
 
 pub(crate) fn activate_or_launch_target(path: &Path, focus_running: bool) -> Result<bool, String> {
     if focus_running && !lnk_has_arguments(path) {
-        if let Some(exe) = resolve_target_exe_name(path) {
-            if !is_system_command_host(&exe) {
-                if let Some(hwnd) = find_window_by_exe(&exe) {
+        if let Some(exe_path) = resolve_target_exe_name(path) {
+            let base = exe_basename_lower(&exe_path);
+            if !is_system_command_host(base) {
+                if let Some(hwnd) = find_window_by_exe_path(&exe_path) {
                     focus_existing_window(hwnd);
                     return Ok(true);
                 }
@@ -69,12 +66,25 @@ pub(crate) fn activate_or_launch_target(path: &Path, focus_running: bool) -> Res
     Ok(false)
 }
 
-fn query_process_exe_names() -> HashSet<String> {
-    let mut names = HashSet::new();
+fn query_running_exe_paths_internal(filter: Option<&HashSet<String>>) -> HashSet<String> {
+    let mut paths = query_process_exe_paths(filter);
+    let want_explorer = filter.is_none_or(|f| f.contains("explorer.exe"));
+    if want_explorer {
+        let ptr = &mut paths as *mut HashSet<String> as isize;
+        // SAFETY: EnumWindows invokes callback synchronously while `paths` is alive on the stack.
+        unsafe {
+            let _ = EnumWindows(Some(collect_running_cb), LPARAM(ptr));
+        }
+    }
+    paths
+}
+
+fn query_process_exe_paths(filter: Option<&HashSet<String>>) -> HashSet<String> {
+    let mut paths = HashSet::new();
     // SAFETY: ToolHelp snapshot is closed before returning; dwSize is initialized.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return names;
+            return paths;
         };
         let mut pe = PROCESSENTRY32W {
             dwSize: u32::try_from(mem::size_of::<PROCESSENTRY32W>()).unwrap_or(0),
@@ -82,10 +92,15 @@ fn query_process_exe_names() -> HashSet<String> {
         };
         if Process32FirstW(snap, &mut pe).is_ok() {
             loop {
-                if pe.th32ProcessID > 0 {
-                    let exe = utf16_z_to_lower(&pe.szExeFile);
-                    if !exe.is_empty() {
-                        names.insert(exe);
+                if pe.th32ProcessID > 4 {
+                    let base = utf16_z_to_lower(&pe.szExeFile);
+                    let matches = !base.is_empty()
+                        && base != "explorer.exe"
+                        && filter.is_none_or(|f| f.contains(&base));
+                    if matches {
+                        if let Some(full) = pid_exe_path(pe.th32ProcessID) {
+                            paths.insert(full);
+                        }
                     }
                 }
                 if Process32NextW(snap, &mut pe).is_err() {
@@ -95,7 +110,7 @@ fn query_process_exe_names() -> HashSet<String> {
         }
         let _ = CloseHandle(snap);
     }
-    names
+    paths
 }
 
 fn utf16_z_to_lower(buf: &[u16]) -> String {
@@ -118,13 +133,13 @@ fn focus_existing_window(hwnd: HWND) {
 }
 
 struct FindWindowCtx<'a> {
-    target_exe: &'a str,
+    target_path: &'a str,
     found: Option<HWND>,
 }
 
-fn find_window_by_exe(target_exe: &str) -> Option<HWND> {
+fn find_window_by_exe_path(target_path: &str) -> Option<HWND> {
     let mut ctx = FindWindowCtx {
-        target_exe,
+        target_path,
         found: None,
     };
     let ptr = &mut ctx as *mut FindWindowCtx<'_> as isize;
@@ -139,9 +154,11 @@ unsafe extern "system" fn collect_running_cb(hwnd: HWND, lparam: LPARAM) -> BOOL
     if !is_app_window(hwnd) {
         return BOOL(1);
     }
-    if let Some(exe) = hwnd_exe_name(hwnd) {
-        let set = &mut *(lparam.0 as *mut HashSet<String>);
-        set.insert(exe);
+    if let Some(exe_path) = hwnd_exe_path(hwnd) {
+        if exe_basename_lower(&exe_path) == "explorer.exe" {
+            let set = &mut *(lparam.0 as *mut HashSet<String>);
+            set.insert(exe_path);
+        }
     }
     BOOL(1)
 }
@@ -151,8 +168,8 @@ unsafe extern "system" fn find_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     }
     let ctx = &mut *(lparam.0 as *mut FindWindowCtx<'_>);
-    if let Some(exe) = hwnd_exe_name(hwnd) {
-        if exe == ctx.target_exe {
+    if let Some(exe_path) = hwnd_exe_path(hwnd) {
+        if exe_path == ctx.target_path {
             ctx.found = Some(hwnd);
             return BOOL(0);
         }
@@ -189,12 +206,16 @@ unsafe fn is_app_window(hwnd: HWND) -> bool {
     true
 }
 
-unsafe fn hwnd_exe_name(hwnd: HWND) -> Option<String> {
+unsafe fn hwnd_exe_path(hwnd: HWND) -> Option<String> {
     let mut pid = 0u32;
     let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
     if pid == 0 {
         return None;
     }
+    pid_exe_path(pid)
+}
+
+unsafe fn pid_exe_path(pid: u32) -> Option<String> {
     let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
     let mut buf = [0u16; 520];
     let mut len = u32::try_from(buf.len()).unwrap_or(520);
@@ -205,10 +226,31 @@ unsafe fn hwnd_exe_name(hwnd: HWND) -> Option<String> {
     if !ok || len == 0 {
         return None;
     }
-    let full = String::from_utf16_lossy(&buf[..len as usize]);
-    Path::new(&full)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+    let full = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    normalize_exe_path_str(&full)
+}
+
+fn normalize_exe_path(path: &Path) -> Option<String> {
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    normalize_exe_path_str(&canon.to_string_lossy())
+}
+
+fn normalize_exe_path_str(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clean = if let Some(unc) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed).to_owned()
+    };
+    let norm = clean.replace('/', "\\").to_ascii_lowercase();
+    (!norm.is_empty()).then_some(norm)
+}
+
+fn exe_basename_lower(norm_path: &str) -> &str {
+    norm_path.rsplit('\\').next().unwrap_or(norm_path)
 }
 
 pub(crate) fn resolve_lnk_target(lnk_path: &Path) -> Option<PathBuf> {
@@ -229,11 +271,32 @@ pub(crate) fn resolve_lnk_target(lnk_path: &Path) -> Option<PathBuf> {
             if end == 0 {
                 return None;
             }
-            Some(PathBuf::from(String::from_utf16_lossy(&out[..end])))
+            let raw = String::from_utf16_lossy(&out[..end]);
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            Some(PathBuf::from(expand_env_vars(trimmed)))
         })();
         if need_uninit {
             CoUninitialize();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{exe_basename_lower, normalize_exe_path_str};
+
+    #[test]
+    fn portable_instances_produce_distinct_normalized_paths() {
+        let tg1 = normalize_exe_path_str(r"\\?\D:\Apps\TG1\Telegram.exe");
+        let tg2 = normalize_exe_path_str(r"D:/Apps/TG2/Telegram.exe");
+        let tg1_win32 = normalize_exe_path_str(r"d:\apps\tg1\telegram.exe");
+        assert_eq!(tg1, tg1_win32);
+        assert_ne!(tg1, tg2);
+        let base = tg1.as_deref().map(exe_basename_lower);
+        assert_eq!(base, Some("telegram.exe"));
     }
 }
