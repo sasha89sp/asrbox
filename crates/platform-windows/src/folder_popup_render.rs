@@ -128,12 +128,14 @@ pub(crate) fn clamp_popup_origin(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_folder_popup(
     folder_title: &str,
     entries: &[FolderEntry],
     layout: &FolderPopupLayout,
     palette: &FluentPalette,
     hovered_tile: Option<usize>,
+    dragging_tile: Option<usize>,
     hovered_add: bool,
     hovered_explorer: bool,
 ) -> Result<BgraFrame, String> {
@@ -196,7 +198,16 @@ pub(crate) fn render_folder_popup(
                 continue;
             };
             let is_hot = hovered_tile == Some(slot.entry_index);
-            draw_tile(&mut bgra, &mut texts, slot.rect, entry, palette, is_hot);
+            let is_drag = dragging_tile == Some(slot.entry_index);
+            draw_tile(
+                &mut bgra,
+                &mut texts,
+                slot.rect,
+                entry,
+                palette,
+                is_hot,
+                is_drag,
+            );
         }
     }
 
@@ -251,8 +262,9 @@ fn draw_tile(
     entry: &FolderEntry,
     palette: &FluentPalette,
     hovered: bool,
+    dragging: bool,
 ) {
-    if hovered {
+    if hovered && !dragging {
         fill_rounded_rect(
             bgra,
             r.x,
@@ -266,15 +278,31 @@ fn draw_tile(
     let icon_sz = 32;
     let ix = r.x + (r.width as i32 - icon_sz) / 2;
     let iy = r.y + 8;
+    let alpha_scale = if dragging { 0.35 } else { 1.0 };
     if let Some(ref img) = entry.icon {
-        blit_rgba_scaled(bgra, ix, iy, icon_sz as u32, icon_sz as u32, img);
+        blit_rgba_scaled(
+            bgra,
+            ix,
+            iy,
+            icon_sz as u32,
+            icon_sz as u32,
+            img,
+            alpha_scale,
+        );
     } else {
-        let fallback_bg = if entry.is_dir {
+        let mut fallback_bg = if entry.is_dir {
             [245, 185, 66, 210]
         } else {
             palette.accent
         };
+        if dragging {
+            fallback_bg[3] = (f32::from(fallback_bg[3]) * alpha_scale).round() as u8;
+        }
         fill_rounded_rect(bgra, ix, iy, icon_sz, icon_sz, 7.0, fallback_bg);
+    }
+    let mut text_col = palette.text_primary;
+    if dragging {
+        text_col[3] = (f32::from(text_col[3]) * alpha_scale).round() as u8;
     }
     texts.push(WidgetTextCmd {
         x: r.x + 3,
@@ -284,7 +312,7 @@ fn draw_tile(
         text: entry.name.clone(),
         font_size_px: 11,
         bold: false,
-        color_rgba: palette.text_primary,
+        color_rgba: text_col,
         align: TextAlign::Center,
     });
 }
@@ -330,7 +358,15 @@ fn draw_glass_panel(bgra: &mut BgraFrame, layout: &FolderPopupLayout, palette: &
     }
 }
 
-fn blit_rgba_scaled(dst: &mut BgraFrame, dx: i32, dy: i32, dw: u32, dh: u32, src: &RgbaImage) {
+fn blit_rgba_scaled(
+    dst: &mut BgraFrame,
+    dx: i32,
+    dy: i32,
+    dw: u32,
+    dh: u32,
+    src: &RgbaImage,
+    alpha_scale: f32,
+) {
     if src.width == 0 || src.height == 0 || dw == 0 || dh == 0 {
         return;
     }
@@ -344,11 +380,12 @@ fn blit_rgba_scaled(dst: &mut BgraFrame, dx: i32, dy: i32, dw: u32, dh: u32, src
                 .clamp(0.0, (src.width - 1) as f32) as u32;
             let s_idx = ((sy as usize) * (src.width as usize) + (sx as usize)) * 4;
             if s_idx + 3 < src.pixels.len() {
+                let alpha = (f32::from(src.pixels[s_idx + 3]) * alpha_scale).round() as u8;
                 let col = [
                     src.pixels[s_idx],
                     src.pixels[s_idx + 1],
                     src.pixels[s_idx + 2],
-                    src.pixels[s_idx + 3],
+                    alpha,
                 ];
                 blend_px(dst, dx + px as i32, dy + py as i32, col);
             }

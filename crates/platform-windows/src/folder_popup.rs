@@ -3,36 +3,68 @@ use std::ffi::{c_void, OsString};
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use asrbox_platform_api::{FluentPalette, IconProvider, IconRequest, PixelPoint, PixelRect};
+use asrbox_platform_api::{
+    AppearanceConfig, FluentPalette, IconProvider, IconRequest, PixelPoint, PixelRect,
+};
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
-    VK_LBUTTON,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_ESCAPE, VK_LBUTTON,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, ShowWindow,
-    TranslateMessage, MSG, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_DROPFILES,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    TranslateMessage, MSG, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED,
+    WM_DROPFILES, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::dock_folders::import_path_into_dock_folder;
+use crate::dock_tooltip::{hide_dock_tooltip, show_dock_tooltip};
 use crate::fluent_menu_hook::{
     force_foreground, is_fluent_menu_open, MenuOutsideHookGuard, WM_MENU_DISMISS,
 };
 use crate::fluent_menu_win::monitor_work_area_at;
+use crate::folder_popup_actions::{
+    find_dock_drop_zone, remove_folder_entry_on_disk, show_folder_entry_context_menu, DockDropZone,
+    FolderEntryCmd, FolderPopupOutcome,
+};
 use crate::folder_popup_render::{
     clamp_popup_origin, compute_folder_popup_layout, render_folder_popup, FolderEntry,
     FolderPopupLayout,
 };
 use crate::icons::WindowsIconProvider;
 use crate::present_layered_bgra;
-use crate::shell::pick_sync_files_dialog;
+use crate::shell::{open_item_location, pick_sync_files_dialog};
+use crate::slint_host::cursor_screen_pos;
 use crate::window::{lparam_point, WM_MOUSELEAVE};
 
 const MAX_FOLDER_ENTRIES: usize = 24;
+const DRAG_THRESHOLD_PX: i32 = 10;
+
+struct DragTileState {
+    entry_index: usize,
+    start_screen: PixelPoint,
+    active: bool,
+}
+
+enum PopupLoopResult {
+    Closed,
+    Launch(PathBuf),
+    AddFiles,
+    MoveToDock {
+        entry_path: PathBuf,
+        display_name: String,
+        target_dock_id: u64,
+        drop_screen_pt: Option<PixelPoint>,
+    },
+    ContextMenu {
+        entry_path: PathBuf,
+        display_name: String,
+        screen_pt: PixelPoint,
+    },
+}
 
 struct FolderPopupSession {
     hwnd: HWND,
@@ -44,12 +76,14 @@ struct FolderPopupSession {
     layout: FolderPopupLayout,
     origin: PixelPoint,
     palette: FluentPalette,
+    appearance: AppearanceConfig,
+    dock_zones: Vec<DockDropZone>,
     hovered_tile: Option<usize>,
     hovered_add: bool,
     hovered_explorer: bool,
     tracking_leave: bool,
-    result: Option<PathBuf>,
-    want_add_files: bool,
+    drag: Option<DragTileState>,
+    outcome: PopupLoopResult,
     done: bool,
 }
 
@@ -64,18 +98,110 @@ pub(crate) fn show_folder_popup_with_title(
     anchor_rect: PixelRect,
     palette: FluentPalette,
 ) -> Result<Option<PathBuf>, String> {
+    let appearance = AppearanceConfig::default();
+    let res = show_folder_popup_interactive(
+        hinstance,
+        folder_path,
+        title_override,
+        anchor_rect,
+        palette,
+        appearance,
+        0,
+        &[],
+    )?;
+    Ok(match res {
+        FolderPopupOutcome::Launch(p) => Some(p),
+        _ => None,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn show_folder_popup_interactive(
+    hinstance: HINSTANCE,
+    folder_path: &Path,
+    title_override: Option<&str>,
+    anchor_rect: PixelRect,
+    palette: FluentPalette,
+    appearance: AppearanceConfig,
+    source_dock_id: u64,
+    dock_zones: &[DockDropZone],
+) -> Result<FolderPopupOutcome, String> {
+    let can_move_source = dock_zones
+        .iter()
+        .find(|z| z.dock_id == source_dock_id)
+        .is_some_and(|z| !z.lock_items);
     loop {
-        let (chosen, want_add) =
-            run_folder_popup_once(hinstance, folder_path, title_override, anchor_rect, palette)?;
-        if !want_add {
-            return Ok(chosen);
-        }
-        let picked = pick_sync_files_dialog(HWND::default()).unwrap_or_default();
-        if picked.is_empty() {
-            return Ok(None);
-        }
-        for p in picked {
-            let _ = import_path_into_dock_folder(&p, folder_path);
+        let step = run_folder_popup_once(
+            hinstance,
+            folder_path,
+            title_override,
+            anchor_rect,
+            palette,
+            appearance,
+            dock_zones,
+        )?;
+        match step {
+            PopupLoopResult::Closed => return Ok(FolderPopupOutcome::None),
+            PopupLoopResult::Launch(p) => return Ok(FolderPopupOutcome::Launch(p)),
+            PopupLoopResult::MoveToDock {
+                entry_path,
+                display_name,
+                target_dock_id,
+                drop_screen_pt,
+            } => {
+                return Ok(FolderPopupOutcome::MoveToDock {
+                    entry_path,
+                    display_name,
+                    target_dock_id,
+                    drop_screen_pt,
+                });
+            }
+            PopupLoopResult::AddFiles => {
+                let picked = pick_sync_files_dialog(HWND::default()).unwrap_or_default();
+                if picked.is_empty() {
+                    return Ok(FolderPopupOutcome::None);
+                }
+                for p in picked {
+                    let _ = import_path_into_dock_folder(&p, folder_path);
+                }
+            }
+            PopupLoopResult::ContextMenu {
+                entry_path,
+                display_name,
+                screen_pt,
+            } => {
+                let cmd = show_folder_entry_context_menu(
+                    hinstance,
+                    screen_pt,
+                    can_move_source,
+                    palette,
+                )?;
+                match cmd {
+                    FolderEntryCmd::None => return Ok(FolderPopupOutcome::None),
+                    FolderEntryCmd::Open => return Ok(FolderPopupOutcome::Launch(entry_path)),
+                    FolderEntryCmd::MoveToDock => {
+                        return Ok(FolderPopupOutcome::MoveToDock {
+                            entry_path,
+                            display_name,
+                            target_dock_id: source_dock_id,
+                            drop_screen_pt: None,
+                        });
+                    }
+                    FolderEntryCmd::Rename => {
+                        return Ok(FolderPopupOutcome::RenameEntry {
+                            entry_path,
+                            display_name,
+                        });
+                    }
+                    FolderEntryCmd::OpenLocation => {
+                        let _ = open_item_location(&entry_path);
+                        return Ok(FolderPopupOutcome::None);
+                    }
+                    FolderEntryCmd::Delete => {
+                        remove_folder_entry_on_disk(&entry_path);
+                    }
+                }
+            }
         }
     }
 }
@@ -86,27 +212,18 @@ fn run_folder_popup_once(
     title_override: Option<&str>,
     anchor_rect: PixelRect,
     palette: FluentPalette,
-) -> Result<(Option<PathBuf>, bool), String> {
+    appearance: AppearanceConfig,
+    dock_zones: &[DockDropZone],
+) -> Result<PopupLoopResult, String> {
     if is_fluent_menu_open() {
-        return Ok((None, false));
+        return Ok(PopupLoopResult::Closed);
     }
     // SAFETY: Releasing active mouse capture before running a modal folder popup.
     unsafe {
         let _ = ReleaseCapture();
     }
     let entries = load_folder_entries(folder_path);
-    let title = title_override
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| {
-            folder_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|s| !s.trim().is_empty())
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| folder_path.display().to_string())
-        });
+    let title = resolve_popup_title(folder_path, title_override);
     let anchor_center = PixelPoint {
         x: anchor_rect.x + (anchor_rect.width as i32) / 2,
         y: anchor_rect.y + (anchor_rect.height as i32) / 2,
@@ -137,7 +254,16 @@ fn run_folder_popup_once(
         h
     };
 
-    let frame = render_folder_popup(&title, &entries, &layout, &palette, None, false, false)?;
+    let frame = render_folder_popup(
+        &title,
+        &entries,
+        &layout,
+        &palette,
+        None,
+        None,
+        false,
+        false,
+    )?;
     let win_rect = PixelRect {
         x: origin.x,
         y: origin.y,
@@ -146,12 +272,7 @@ fn run_folder_popup_once(
     };
     present_layered_bgra(hwnd, win_rect, &frame)?;
 
-    let panel_rect = PixelRect {
-        x: origin.x + layout.panel_x,
-        y: origin.y + layout.panel_y,
-        width: layout.panel_w.max(0) as u32,
-        height: layout.panel_h.max(0) as u32,
-    };
+    let panel_rect = panel_screen_rect(origin, &layout);
     let _hook_guard = MenuOutsideHookGuard::install_drag_friendly(hwnd, panel_rect);
 
     let prev = FOLDER_SESSION.with(|cell| {
@@ -165,12 +286,14 @@ fn run_folder_popup_once(
             layout,
             origin,
             palette,
+            appearance,
+            dock_zones: dock_zones.to_vec(),
             hovered_tile: None,
             hovered_add: false,
             hovered_explorer: false,
             tracking_leave: false,
-            result: None,
-            want_add_files: false,
+            drag: None,
+            outcome: PopupLoopResult::Closed,
             done: false,
         })
     });
@@ -187,18 +310,42 @@ fn run_folder_popup_once(
     }
     force_foreground(hwnd);
     run_folder_modal_loop();
+    hide_dock_tooltip();
 
     let session = FOLDER_SESSION.with(|cell| cell.borrow_mut().take());
     if let Some(s) = session {
-        let chosen = s.result;
-        let want_add = s.want_add_files;
-        // SAFETY: Destroying owned popup HWND after leaving modal loop.
+        // SAFETY: Releasing any mouse capture and destroying owned popup HWND.
         unsafe {
+            let _ = ReleaseCapture();
             let _ = DestroyWindow(s.hwnd);
         }
-        Ok((chosen, want_add))
+        Ok(s.outcome)
     } else {
-        Ok((None, false))
+        Ok(PopupLoopResult::Closed)
+    }
+}
+
+fn resolve_popup_title(folder_path: &Path, title_override: Option<&str>) -> String {
+    title_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| {
+            folder_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| folder_path.display().to_string())
+        })
+}
+
+fn panel_screen_rect(origin: PixelPoint, layout: &FolderPopupLayout) -> PixelRect {
+    PixelRect {
+        x: origin.x + layout.panel_x,
+        y: origin.y + layout.panel_y,
+        width: layout.panel_w.max(0) as u32,
+        height: layout.panel_h.max(0) as u32,
     }
 }
 
@@ -286,26 +433,46 @@ pub(crate) unsafe extern "system" fn folder_popup_wnd_proc(
             on_mouse_leave();
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            on_left_down(hwnd, lparam_point(lparam));
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
-            on_left_click(lparam_point(lparam));
+            on_left_up(lparam_point(lparam));
+            LRESULT(0)
+        }
+        WM_RBUTTONDOWN => {
+            if cancel_active_drag() {
+                return LRESULT(0);
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            on_right_up(lparam_point(lparam));
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            let _ = cancel_active_drag();
             LRESULT(0)
         }
         WM_DROPFILES => {
             on_drop_files(HDROP(wparam.0 as *mut c_void));
             LRESULT(0)
         }
-        WM_RBUTTONUP | WM_CANCELMODE | WM_MENU_DISMISS => {
-            close_popup(None, false);
+        WM_CANCELMODE | WM_MENU_DISMISS => {
+            close_popup(PopupLoopResult::Closed);
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            close_popup(None, false);
+            if !cancel_active_drag() {
+                close_popup(PopupLoopResult::Closed);
+            }
             LRESULT(0)
         }
         WM_KILLFOCUS => {
             let other = HWND(wparam.0 as *mut c_void);
             if other != hwnd && !is_left_button_down() {
-                close_popup(None, false);
+                close_popup(PopupLoopResult::Closed);
             }
             LRESULT(0)
         }
@@ -313,7 +480,7 @@ pub(crate) unsafe extern "system" fn folder_popup_wnd_proc(
             if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
                 let other = HWND(lparam.0 as *mut c_void);
                 if other != hwnd && !is_left_button_down() {
-                    close_popup(None, false);
+                    close_popup(PopupLoopResult::Closed);
                 }
             }
             LRESULT(0)
@@ -335,6 +502,157 @@ fn strip_shortcut_suffix(name: &str) -> String {
         }
     }
     name.to_owned()
+}
+
+fn cancel_active_drag() -> bool {
+    let canceled = FOLDER_SESSION.with(|c| {
+        let Ok(mut guard) = c.try_borrow_mut() else {
+            return false;
+        };
+        let Some(s) = guard.as_mut() else {
+            return false;
+        };
+        if s.drag.take().is_some() {
+            repaint_popup(s);
+            true
+        } else {
+            false
+        }
+    });
+    if canceled {
+        hide_dock_tooltip();
+        // SAFETY: Releasing mouse capture after canceling tile drag.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+    }
+    canceled
+}
+
+fn on_left_down(hwnd: HWND, pt: PixelPoint) {
+    let screen_pt = cursor_screen_pos();
+    let captured = FOLDER_SESSION.with(|c| {
+        let Ok(mut guard) = c.try_borrow_mut() else {
+            return false;
+        };
+        let Some(s) = guard.as_mut() else {
+            return false;
+        };
+        let tile = s
+            .layout
+            .tiles
+            .iter()
+            .find(|t| rect_contains(t.rect, pt))
+            .map(|t| t.entry_index);
+        if let Some(entry_index) = tile {
+            s.drag = Some(DragTileState {
+                entry_index,
+                start_screen: screen_pt,
+                active: false,
+            });
+            true
+        } else {
+            s.drag = None;
+            false
+        }
+    });
+    if captured {
+        // SAFETY: Capturing mouse on active popup HWND so drag continues outside popup bounds.
+        unsafe {
+            let _ = SetCapture(hwnd);
+        }
+    }
+}
+
+fn on_left_up(pt: PixelPoint) {
+    let screen_pt = cursor_screen_pos();
+    hide_dock_tooltip();
+    // SAFETY: Releasing any mouse capture acquired in WM_LBUTTONDOWN.
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    let next_action = FOLDER_SESSION.with(|c| {
+        let Ok(mut guard) = c.try_borrow_mut() else {
+            return None;
+        };
+        let Some(s) = guard.as_mut() else {
+            return None;
+        };
+        if let Some(drag) = s.drag.take().filter(|d| d.active) {
+            let panel_rect = panel_screen_rect(s.origin, &s.layout);
+            if rect_contains(panel_rect, screen_pt) {
+                repaint_popup(s);
+                return None;
+            }
+            let Some((entry_path, display_name)) = s
+                .entries
+                .get(drag.entry_index)
+                .map(|e| (e.path.clone(), e.name.clone()))
+            else {
+                repaint_popup(s);
+                return None;
+            };
+            if let Some(zone) = find_dock_drop_zone(&s.dock_zones, screen_pt) {
+                if zone.lock_items {
+                    repaint_popup(s);
+                    return None;
+                }
+                return Some(PopupLoopResult::MoveToDock {
+                    entry_path,
+                    display_name,
+                    target_dock_id: zone.dock_id,
+                    drop_screen_pt: Some(screen_pt),
+                });
+            }
+            remove_folder_entry_on_disk(&entry_path);
+            reload_popup_entries_in_place(s);
+            return None;
+        }
+        if rect_contains(s.layout.add_btn, pt) {
+            return Some(PopupLoopResult::AddFiles);
+        }
+        if rect_contains(s.layout.explorer_btn, pt) {
+            return Some(PopupLoopResult::Launch(s.folder_path.clone()));
+        }
+        let chosen = s
+            .layout
+            .tiles
+            .iter()
+            .find(|t| rect_contains(t.rect, pt))
+            .and_then(|t| s.entries.get(t.entry_index))
+            .map(|e| e.path.clone());
+        Some(chosen.map_or(PopupLoopResult::Closed, PopupLoopResult::Launch))
+    });
+    if let Some(res) = next_action {
+        close_popup(res);
+    }
+}
+
+fn on_right_up(pt: PixelPoint) {
+    let screen_pt = cursor_screen_pos();
+    let res = FOLDER_SESSION.with(|c| {
+        let Ok(guard) = c.try_borrow() else {
+            return PopupLoopResult::Closed;
+        };
+        let Some(s) = guard.as_ref() else {
+            return PopupLoopResult::Closed;
+        };
+        let hit = s
+            .layout
+            .tiles
+            .iter()
+            .find(|t| rect_contains(t.rect, pt))
+            .and_then(|t| s.entries.get(t.entry_index));
+        match hit {
+            Some(entry) => PopupLoopResult::ContextMenu {
+                entry_path: entry.path.clone(),
+                display_name: entry.name.clone(),
+                screen_pt,
+            },
+            None => PopupLoopResult::Closed,
+        }
+    });
+    close_popup(res);
 }
 
 fn on_drop_files(hdrop: HDROP) {
@@ -370,29 +688,58 @@ fn on_drop_files(hdrop: HDROP) {
         for p in dropped {
             let _ = import_path_into_dock_folder(&p, &s.folder_path);
         }
-        s.entries = load_folder_entries(&s.folder_path);
-        s.layout = compute_folder_popup_layout(&s.entries);
-        s.origin = clamp_popup_origin(s.anchor_rect, &s.layout, s.work_area);
-        s.hovered_tile = None;
-        let panel_rect = PixelRect {
-            x: s.origin.x + s.layout.panel_x,
-            y: s.origin.y + s.layout.panel_y,
-            width: s.layout.panel_w.max(0) as u32,
-            height: s.layout.panel_h.max(0) as u32,
-        };
-        MenuOutsideHookGuard::update_rects(panel_rect, None);
-        repaint_popup(s);
+        reload_popup_entries_in_place(s);
     });
 }
 
+fn reload_popup_entries_in_place(s: &mut FolderPopupSession) {
+    s.entries = load_folder_entries(&s.folder_path);
+    s.layout = compute_folder_popup_layout(&s.entries);
+    s.origin = clamp_popup_origin(s.anchor_rect, &s.layout, s.work_area);
+    s.hovered_tile = None;
+    MenuOutsideHookGuard::update_rects(panel_screen_rect(s.origin, &s.layout), None);
+    repaint_popup(s);
+}
+
 fn on_mouse_move(hwnd: HWND, pt: PixelPoint) {
-    FOLDER_SESSION.with(|c| {
+    let screen_pt = cursor_screen_pos();
+    let drag_tip: Option<(Option<String>, AppearanceConfig)> = FOLDER_SESSION.with(|c| {
         let Ok(mut guard) = c.try_borrow_mut() else {
-            return;
+            return None;
         };
         let Some(s) = guard.as_mut() else {
-            return;
+            return None;
         };
+        if let Some(ref mut drag) = s.drag {
+            let dx = (screen_pt.x - drag.start_screen.x).abs();
+            let dy = (screen_pt.y - drag.start_screen.y).abs();
+            if !drag.active && (dx >= DRAG_THRESHOLD_PX || dy >= DRAG_THRESHOLD_PX) {
+                drag.active = true;
+                repaint_popup(s);
+            }
+            if drag.active {
+                let entry_idx = drag.entry_index;
+                let name = s
+                    .entries
+                    .get(entry_idx)
+                    .map(|e| e.name.as_str())
+                    .unwrap_or("элемент");
+                let panel_rect = panel_screen_rect(s.origin, &s.layout);
+                let hint = if rect_contains(panel_rect, screen_pt) {
+                    None
+                } else if let Some(zone) = find_dock_drop_zone(&s.dock_zones, screen_pt) {
+                    if zone.lock_items {
+                        Some("🔒 Значки на этой панели защищены".to_owned())
+                    } else {
+                        Some(format!("↗ Вынести «{name}» на док-панель"))
+                    }
+                } else {
+                    Some(format!("✕ Отпустите, чтобы удалить «{name}»"))
+                };
+                return Some((hint, s.appearance));
+            }
+            return None;
+        }
         if !s.tracking_leave {
             s.tracking_leave = true;
             let mut tme = TRACKMOUSEEVENT {
@@ -423,7 +770,21 @@ fn on_mouse_move(hwnd: HWND, pt: PixelPoint) {
             s.hovered_tile = next_tile;
             repaint_popup(s);
         }
+        None
     });
+    if let Some((hint_opt, appearance)) = drag_tip {
+        if let Some(hint) = hint_opt {
+            let anchor = PixelRect {
+                x: screen_pt.x.saturating_sub(16),
+                y: screen_pt.y.saturating_sub(24),
+                width: 32,
+                height: 32,
+            };
+            show_dock_tooltip(&hint, anchor, 3, appearance);
+        } else {
+            hide_dock_tooltip();
+        }
+    }
 }
 
 fn on_mouse_leave() {
@@ -435,6 +796,9 @@ fn on_mouse_leave() {
             return;
         };
         s.tracking_leave = false;
+        if s.drag.is_some() {
+            return;
+        }
         if s.hovered_add || s.hovered_explorer || s.hovered_tile.is_some() {
             s.hovered_add = false;
             s.hovered_explorer = false;
@@ -444,39 +808,15 @@ fn on_mouse_leave() {
     });
 }
 
-fn on_left_click(pt: PixelPoint) {
-    let outcome = FOLDER_SESSION.with(|c| {
-        let Ok(guard) = c.try_borrow() else {
-            return (None, false);
-        };
-        let Some(s) = guard.as_ref() else {
-            return (None, false);
-        };
-        if rect_contains(s.layout.add_btn, pt) {
-            return (None, true);
-        }
-        if rect_contains(s.layout.explorer_btn, pt) {
-            return (Some(s.folder_path.clone()), false);
-        }
-        let chosen = s
-            .layout
-            .tiles
-            .iter()
-            .find(|t| rect_contains(t.rect, pt))
-            .and_then(|t| s.entries.get(t.entry_index))
-            .map(|e| e.path.clone());
-        (chosen, false)
-    });
-    close_popup(outcome.0, outcome.1);
-}
-
 fn repaint_popup(s: &FolderPopupSession) {
+    let dragging_tile = s.drag.as_ref().filter(|d| d.active).map(|d| d.entry_index);
     if let Ok(frame) = render_folder_popup(
         &s.title,
         &s.entries,
         &s.layout,
         &s.palette,
         s.hovered_tile,
+        dragging_tile,
         s.hovered_add,
         s.hovered_explorer,
     ) {
@@ -490,14 +830,14 @@ fn repaint_popup(s: &FolderPopupSession) {
     }
 }
 
-fn close_popup(chosen: Option<PathBuf>, want_add_files: bool) {
+fn close_popup(outcome: PopupLoopResult) {
     FOLDER_SESSION.with(|c| {
-        if let Ok(mut guard) = c.try_borrow_mut() {
-            if let Some(s) = guard.as_mut() {
-                s.result = chosen;
-                s.want_add_files = want_add_files;
-                s.done = true;
-            }
+        let Ok(mut guard) = c.try_borrow_mut() else {
+            return;
+        };
+        if let Some(s) = guard.as_mut() {
+            s.outcome = outcome;
+            s.done = true;
         }
     });
 }

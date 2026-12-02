@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Once;
 
 use asrbox_platform_api::{
@@ -30,7 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::app_icon::{apply_window_icon, large_app_icon, small_app_icon};
 use crate::dock_menu::show_dock_context_menu;
 use crate::fluent_menu::{fluent_menu_wnd_proc, show_fluent_menu};
-use crate::folder_popup::{folder_popup_wnd_proc, show_folder_popup_with_title};
+use crate::folder_popup::{folder_popup_wnd_proc, show_folder_popup_interactive};
+use crate::folder_popup_actions::{DockDropZone, FolderPopupOutcome};
 
 const GWLP_OWNER_INDEX: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(-8);
 
@@ -217,7 +218,9 @@ pub fn show_folder_native_popup(
     folder_path: &Path,
     title: Option<&str>,
     appearance: AppearanceConfig,
-) -> Result<Option<PathBuf>, String> {
+    source_dock_id: u64,
+    dock_zones: &[DockDropZone],
+) -> Result<FolderPopupOutcome, String> {
     let hinstance = ensure_popup_classes_registered()?;
     let pt = cursor_screen_pos();
     let anchor = PixelRect {
@@ -227,7 +230,16 @@ pub fn show_folder_native_popup(
         height: 48,
     };
     let palette = palette_from_appearance(appearance);
-    show_folder_popup_with_title(hinstance, folder_path, title, anchor, palette)
+    show_folder_popup_interactive(
+        hinstance,
+        folder_path,
+        title,
+        anchor,
+        palette,
+        appearance,
+        source_dock_id,
+        dock_zones,
+    )
 }
 
 pub fn show_native_fluent_menu(

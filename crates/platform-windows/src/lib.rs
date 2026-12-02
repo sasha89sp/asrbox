@@ -27,6 +27,8 @@ mod fluent_menu_win;
 #[cfg(windows)]
 mod folder_popup;
 #[cfg(windows)]
+mod folder_popup_actions;
+#[cfg(windows)]
 mod folder_popup_render;
 #[cfg(windows)]
 mod font_engine;
@@ -91,6 +93,8 @@ mod window;
 pub use dock_folders::{import_path_into_dock_folder, import_path_into_dock_folder_named};
 #[cfg(windows)]
 pub use dock_tooltip::{hide_dock_tooltip, show_dock_tooltip};
+#[cfg(windows)]
+pub use folder_popup_actions::{DockDropZone, FolderPopupOutcome};
 #[cfg(windows)]
 pub use icons::WindowsIconProvider;
 #[cfg(windows)]

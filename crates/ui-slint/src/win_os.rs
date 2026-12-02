@@ -235,12 +235,48 @@ pub fn show_dock_native_menu(
 }
 
 #[cfg(windows)]
+pub use asrbox_platform_windows::{DockDropZone, FolderPopupOutcome};
+
+#[cfg(not(windows))]
+#[derive(Debug, Clone, Copy)]
+pub struct DockDropZone {
+    pub dock_id: u64,
+    pub rect: PixelRect,
+    pub lock_items: bool,
+}
+
+#[cfg(not(windows))]
+#[derive(Debug, Clone)]
+pub enum FolderPopupOutcome {
+    None,
+    Launch(PathBuf),
+    MoveToDock {
+        entry_path: PathBuf,
+        display_name: String,
+        target_dock_id: u64,
+        drop_screen_pt: Option<PixelPoint>,
+    },
+    RenameEntry {
+        entry_path: PathBuf,
+        display_name: String,
+    },
+}
+
+#[cfg(windows)]
 pub fn show_folder_native_popup(
     folder_path: &Path,
     title: Option<&str>,
     appearance: AppearanceConfig,
-) -> Result<Option<PathBuf>, String> {
-    asrbox_platform_windows::show_folder_native_popup(folder_path, title, appearance)
+    source_dock_id: u64,
+    dock_zones: &[DockDropZone],
+) -> Result<FolderPopupOutcome, String> {
+    asrbox_platform_windows::show_folder_native_popup(
+        folder_path,
+        title,
+        appearance,
+        source_dock_id,
+        dock_zones,
+    )
 }
 
 #[cfg(not(windows))]
@@ -248,8 +284,10 @@ pub fn show_folder_native_popup(
     _folder_path: &Path,
     _title: Option<&str>,
     _appearance: AppearanceConfig,
-) -> Result<Option<PathBuf>, String> {
-    Ok(None)
+    _source_dock_id: u64,
+    _dock_zones: &[DockDropZone],
+) -> Result<FolderPopupOutcome, String> {
+    Ok(FolderPopupOutcome::None)
 }
 
 #[cfg(windows)]

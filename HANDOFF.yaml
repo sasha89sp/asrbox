@@ -1,14 +1,15 @@
 version: 0.2.0
-updated: 2026-12-01
+updated: 2026-12-02
 spec_ids: [NF-001, NF-002, NF-005, NF-006, NF-007, DK-001]
 atlas_updated: true
 last_session:
-  goal: "Починить системные значки (Мой компьютер, Корзина), командные .lnk (сон/выключение), папки дока и реализовать единую логику drag-and-drop (иконка на иконку -> папка, на папку -> в папку, рядом -> сдвиг) для дока и рабочего стола"
+  goal: "Убрать 10-секундную задержку открытия «Моего компьютера»/«Корзины», добавить перетаскивание и ПКМ-меню внутри открытых папок дока (с сохранением пустой папки) и открывать обычные папки диска сразу в Проводнике"
   done:
-    - "Виртуальные пути и командные ярлыки: добавлен is_virtual_shell_path в mod-dock/src/portable.rs, запуск shell:/::{CLSID} через explorer.exe в shell.rs, защита командных хостов и .lnk с аргументами в icons_lnk.rs и running.rs (с исключением Progman/WorkerW/Shell_TrayWnd из фокусировки)"
-    - "Импорт и попап папок: добавлен import_path_into_dock_folder_named (поддержка .lnk/.url, shell:/::{CLSID}, URI и .exe), drag-friendly хук MenuOutsideHookGuard::install_drag_friendly + проверка VK_LBUTTON в folder_popup.rs (не закрывается при перетаскивании с рабочего стола), скрытие .lnk/.url в подписях, отложенный показ попапа (Timer::single_shot 1ms) в dock_runner.rs"
-    - "Единый drag-and-drop: центрированные слоты compute_dock_item_slots в dock_view.rs; порог 10 px, DropTarget::{IntoFolder, MergeToFolder} и ExternalDropTarget в dock_drag.rs; подсветка целевой плитки drop-target-item-id в ui/dock.slint; слияние в папку, вложение в папку и вставка по позиции для дока и одиночного/группового сброса с рабочего стола с подсказками и очисткой data/shortcuts + data/folders"
-    - "Добавлены unit-тесты в mod-dock/src/portable.rs и ui-slint/src/dock_drag.rs; обновлены MAP.md (mod-dock, platform-windows, ui-slint), CHANGELOG.md и HANDOFF.yaml"
+    - "Мгновенный запуск системных значков: добавлен resolve_lnk_virtual_shell_target (IShellLinkW::GetIDList + SHGetNameFromIDList) в icons_lnk.rs; detached-запуск spawn_detached (Stdio::null + CREATE_BREAKAWAY_FROM_JOB + AllowSetForegroundWindow) и неблокирующий ShellExecuteExW(SEE_MASK_ASYNCOK | SEE_MASK_NOZONECHECKS) в shell.rs"
+    - "Интерактивные папки дока: новый модуль folder_popup_actions.rs (DockDropZone, FolderPopupOutcome, нативное Fluent ПКМ-меню элемента внутри папки, удаление файла), перетаскивание плиток в folder_popup.rs (порог 10 px, вынос на док с подсказкой, удаление вытягиванием на рабочий стол с live-обновлением, приглушение плитки в folder_popup_render.rs)"
+    - "Интеграция в Slint-док: обновлён show_folder_native_popup (slint_host.rs, win_os.rs), экспортированы dock_screen_rect и compute_dock_insert_index (dock_drag.rs), в dock_runner.rs обработаны MoveToDock (с сохранением пустой папки) и RenameEntry (через DockRenameDialog)"
+    - "Обычные папки диска: is_dock_item_folder и handle_launch_item проверяют is_inside_dir(&resolved, folders_dir) — обычные каталоги вне data/folders/ открываются напрямую в Проводнике Windows"
+    - "Обновлены MAP.md (platform-windows, ui-slint), CHANGELOG.md и HANDOFF.yaml"
   not_done:
     - "Прогон GitHub Actions (.github/workflows/ci.yml) на windows-latest и ручная проверка на Windows 11"
   verified:
@@ -16,14 +17,12 @@ last_session:
     tests: false
     manual_run: false
 open_bugs: [BUG-003, BUG-004, BUG-005, BUG-006, BUG-007, BUG-008, BUG-009, BUG-010, BUG-011, BUG-012, BUG-013]
-next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check и --selftest; затем проверить на Windows 11 запуск Моего компьютера/Корзины/командных ярлыков (после удаления с рабочего стола), открытие папок и создание/наполнение папок перетаскиванием с дока и с рабочего стола (по 1 и пачкой)"
+next_step: "Прогнать GitHub Actions (windows-latest): cargo fmt --check, clippy -D warnings, cargo test, xtask atlas-check и --selftest; затем проверить на Windows 11 мгновенное открытие «Моего компьютера»/«Корзины», вытягивание и ПКМ-меню в открытых папках дока, сохранение пустой папки и открытие обычных папок в Проводнике"
 touched_files:
   - CHANGELOG.md, HANDOFF.yaml
-  - crates/{mod-dock,platform-windows,ui-slint}/MAP.md
-  - crates/mod-dock/src/portable.rs
-  - crates/platform-windows/src/{lib,icons_lnk,running,shell,dock_folders,fluent_menu_hook,folder_popup}.rs
-  - crates/ui-slint/src/{win_os,dock_view,dock_drag,dock_runner}.rs
-  - crates/ui-slint/ui/dock.slint
+  - crates/{platform-windows,ui-slint}/MAP.md
+  - crates/platform-windows/src/{lib,icons_lnk,shell,slint_host,folder_popup,folder_popup_actions,folder_popup_render}.rs
+  - crates/ui-slint/src/{win_os,dock_drag,dock_runner}.rs
 warnings:
   - "Сборка и тесты не запускались локально (отсутствует cargo); требуется прогон GitHub Actions windows-latest и ручная проверка на Windows 11"
 ideas:

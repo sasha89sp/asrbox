@@ -5,12 +5,13 @@ use asrbox_platform_api::RgbaImage;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
 };
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Shell::{
-    IShellLinkW, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SLGP_RAWPATH,
+    IShellLinkW, SHGetFileInfoW, SHGetNameFromIDList, ShellLink, SHFILEINFOW, SHGFI_ICON,
+    SHGFI_LARGEICON, SIGDN_DESKTOPABSOLUTEPARSING, SLGP_RAWPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
@@ -113,6 +114,56 @@ pub(crate) fn lnk_has_arguments(lnk_path: &Path) -> bool {
             CoUninitialize();
         }
         has_args
+    }
+}
+
+/// Resolves PIDL-only `.lnk` shortcuts pointing to virtual shell namespaces
+/// (such as "This PC" / "Recycle Bin" `::{CLSID}`) so Explorer can launch them instantly.
+pub(crate) fn resolve_lnk_virtual_shell_target(lnk_path: &Path) -> Option<String> {
+    if !has_ext(lnk_path, "lnk") || !lnk_path.is_file() {
+        return None;
+    }
+    let wide = to_wide(lnk_path);
+    // SAFETY: Balanced STA COM init; PIDL and PWSTR are freed via CoTaskMemFree.
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let need_uninit = hr.is_ok();
+        let res = (|| -> Option<String> {
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let persist: IPersistFile = link.cast().ok()?;
+            persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+
+            let mut target_buf = [0u16; 520];
+            if link
+                .GetPath(&mut target_buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+                .is_ok()
+                && extract_expanded_path(&target_buf).is_some()
+            {
+                return None;
+            }
+            let pidl = link.GetIDList().ok()?;
+            if pidl.is_null() {
+                return None;
+            }
+            let parsed = SHGetNameFromIDList(pidl.cast_const(), SIGDN_DESKTOPABSOLUTEPARSING)
+                .ok()
+                .map(|pw| {
+                    let s = pw.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(pw.0.cast()));
+                    s
+                });
+            CoTaskMemFree(Some(pidl.cast()));
+            let raw = parsed?;
+            let trimmed = raw.trim();
+            let is_virtual = trimmed.starts_with("::{")
+                || trimmed.to_ascii_lowercase().starts_with("shell:");
+            is_virtual.then(|| trimmed.to_owned())
+        })();
+        if need_uninit {
+            CoUninitialize();
+        }
+        res
     }
 }
 

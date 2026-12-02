@@ -1,8 +1,9 @@
 use std::ffi::OsString;
 use std::mem;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
@@ -16,11 +17,15 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, SHOpenFolderAndSelectItems, ShellExecuteW,
-    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    FileOpenDialog, IFileOpenDialog, ILCreateFromPathW, SHOpenFolderAndSelectItems,
+    ShellExecuteExW, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SEE_MASK_ASYNCOK,
+    SEE_MASK_NOZONECHECKS, SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL,
+};
 
+use crate::icons_lnk::resolve_lnk_virtual_shell_target;
 use crate::running::resolve_lnk_target;
 
 pub fn pick_icon_file() -> Result<Option<PathBuf>, String> {
@@ -150,13 +155,36 @@ unsafe fn run_folder_dialog(owner: HWND) -> Result<Option<PathBuf>, String> {
     }
 }
 
+fn spawn_detached(cmd: &mut Command) -> bool {
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    // SAFETY: Allowing launched GUI applications and Explorer windows to claim foreground.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB).spawn().is_ok() {
+        return true;
+    }
+    cmd.creation_flags(0).spawn().is_ok()
+}
+
 pub(crate) fn launch_path(path: &Path) -> Result<(), String> {
     let raw = path.to_string_lossy();
     let trimmed = raw.trim();
     let is_virtual =
         trimmed.starts_with("::{") || trimmed.to_ascii_lowercase().starts_with("shell:");
-    if is_virtual && Command::new("explorer.exe").arg(trimmed).spawn().is_ok() {
+    if is_virtual && spawn_detached(Command::new("explorer.exe").arg(trimmed)) {
         return Ok(());
+    }
+    if resolve_lnk_virtual_shell_target(path)
+        .is_some_and(|vt| spawn_detached(Command::new("explorer.exe").arg(&vt)))
+    {
+        return Ok(());
+    }
+    if path.is_dir() {
+        return open_in_explorer(path);
     }
     let is_exe = path
         .extension()
@@ -167,7 +195,7 @@ pub(crate) fn launch_path(path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent().filter(|p| p.is_dir()) {
             cmd.current_dir(dir);
         }
-        if cmd.spawn().is_ok() {
+        if spawn_detached(&mut cmd) {
             return Ok(());
         }
     }
@@ -187,7 +215,7 @@ pub(crate) fn open_url_str(url: &str) -> Result<(), String> {
 }
 
 pub(crate) fn open_in_notepad(path: &Path) -> Result<(), String> {
-    if Command::new("notepad.exe").arg(path).spawn().is_ok() {
+    if spawn_detached(Command::new("notepad.exe").arg(path)) {
         return Ok(());
     }
     let verb = encode_wide_str("open");
@@ -197,7 +225,7 @@ pub(crate) fn open_in_notepad(path: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn open_in_explorer(path: &Path) -> Result<(), String> {
-    if Command::new("explorer.exe").arg(path).spawn().is_ok() {
+    if spawn_detached(Command::new("explorer.exe").arg(path)) {
         return Ok(());
     }
     let verb = encode_wide_str("open");
@@ -250,11 +278,7 @@ fn open_and_select_in_explorer(path: &Path) -> Result<(), String> {
     if ok {
         return Ok(());
     }
-    if Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn()
-        .is_ok()
-    {
+    if spawn_detached(Command::new("explorer.exe").arg(format!("/select,{}", path.display()))) {
         return Ok(());
     }
     let verb = encode_wide_str("open");
@@ -265,28 +289,28 @@ fn open_and_select_in_explorer(path: &Path) -> Result<(), String> {
 
 fn shell_exec(verb: &[u16], file: &[u16], params: Option<&[u16]>) -> Result<(), String> {
     let param_ptr = params.map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr()));
-    // SAFETY: Initialize STA COM (required by ShellExecuteW on worker threads);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(mem::size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
+        fMask: SEE_MASK_ASYNCOK | SEE_MASK_NOZONECHECKS,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: param_ptr,
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: STA COM with SEE_MASK_ASYNCOK prevents blocking DDE/Shell stalls on worker threads;
     // all UTF-16 slices are NUL-terminated and live across the call.
     let res = unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let need_uninit = hr.is_ok();
-        let r = ShellExecuteW(
-            None,
-            PCWSTR(verb.as_ptr()),
-            PCWSTR(file.as_ptr()),
-            param_ptr,
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
+        let r = ShellExecuteExW(&mut info);
         if need_uninit {
             CoUninitialize();
         }
         r
     };
-    if (res.0 as usize) <= 32 {
-        return Err(format!("ShellExecuteW failed with code {}", res.0 as usize));
-    }
-    Ok(())
+    res.map_err(|e| format!("ShellExecuteExW failed: {e}"))
 }
 
 pub(crate) fn encode_wide_str(text: &str) -> Vec<u16> {
@@ -332,7 +356,7 @@ pub(crate) fn copy_text_to_clipboard(owner: HWND, text: &str) -> Result<(), Stri
 pub(crate) fn launch_system_tool(cmd: &str, args: &str) -> Result<(), String> {
     let verb = encode_wide_str("open");
     if cmd.eq_ignore_ascii_case("ncpa.cpl") {
-        if Command::new("control.exe").arg("ncpa.cpl").spawn().is_ok() {
+        if spawn_detached(Command::new("control.exe").arg("ncpa.cpl")) {
             return Ok(());
         }
         let fallback = encode_wide_str("ms-settings:network");
@@ -343,7 +367,7 @@ pub(crate) fn launch_system_tool(cmd: &str, args: &str) -> Result<(), String> {
         if !args.is_empty() {
             proc_cmd.args(args.split_whitespace());
         }
-        if proc_cmd.spawn().is_ok() {
+        if spawn_detached(&mut proc_cmd) {
             return Ok(());
         }
     }

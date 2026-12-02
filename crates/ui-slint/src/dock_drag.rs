@@ -316,7 +316,7 @@ fn transfer_between_docks(
     DropOutcome::Transferred
 }
 
-fn dock_screen_rect(cfg: &DockConfig, win_x: i32, win_y: i32, sf: f64) -> PixelRect {
+pub fn dock_screen_rect(cfg: &DockConfig, win_x: i32, win_y: i32, sf: f64) -> PixelRect {
     let (w, h) = compute_dock_size(cfg);
     PixelRect {
         x: win_x,
@@ -324,6 +324,17 @@ fn dock_screen_rect(cfg: &DockConfig, win_x: i32, win_y: i32, sf: f64) -> PixelR
         width: (f64::from(w) * sf).round().max(32.0) as u32,
         height: (f64::from(h) * sf).round().max(32.0) as u32,
     }
+}
+
+pub fn compute_dock_insert_index(
+    cfg: &DockConfig,
+    win_x: i32,
+    win_y: i32,
+    scale_factor: f64,
+    pt: PixelPoint,
+) -> usize {
+    let slots = compute_dock_item_slots(cfg, win_x, win_y, scale_factor.max(1.0));
+    compute_insert_index(cfg, &slots, pt)
 }
 
 fn rect_contains(r: PixelRect, pt: PixelPoint) -> bool {
